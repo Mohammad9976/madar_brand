@@ -1,0 +1,73 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="مدار؛ مسیر رشد دیجیتال شما. طراحی سایت‌های مدرن، سریع و حرفه‌ای.">
+  <meta name="theme-color" content="#05030a">
+  <title>مدار — مسیر رشد دیجیتال شما</title>
+  <link rel="stylesheet" href="{% static 'css/style.css' %}">
+</head>
+<body>
+  <div class="loader"><b>۰</b><span>در حال ورود به مدار</span><i></i></div>
+  <div class="cursor" aria-hidden="true"></div>
+  <canvas id="space" aria-hidden="true"></canvas>
+  <div class="rail" aria-hidden="true"></div>
+  <header class="nav">
+    <a class="pill" href="#contact"><i aria-hidden="true">←</i> شروع پروژه</a>
+    <button class="burger" aria-label="منو" aria-expanded="false">☰</button>
+    <nav>
+      <a href="#home" class="on">خانه</a><a href="#products">محصولات</a><a href="#services">خدمات</a><a href="#work">نمونه‌کارها</a><a href="#process">مسیر کار</a><a href="#contact">تماس با ما</a>
+    </nav>
+    <a class="logo" href="#home" aria-label="مدار"><b>مدار</b><svg viewBox="0 0 180 90"><path d="M128 14C160 4 182 10 170 28C150 62 40 92 14 80C2 72 14 56 36 44"/></svg></a>
+  </header>
+  <main>
+<section class="sec hero" id="home" data-k="hero">
+      <div class="copy">
+        <div class="latin">MADAR</div>
+        <h1><span class="giant">مدار</span><span class="tag">مسیر رشد <em>دیجیتال</em> شما</span></h1>
+        <p>طراحی سایت‌های مدرن، سریع و حرفه‌ای<br>برای ساختن آینده‌ای هوشمندتر</p>
+        <div class="actions"><a class="pill big" href="#contact"><i aria-hidden="true">←</i> مشاوره و شروع پروژه</a><a class="play" href="#work">مشاهده نمونه‌کارها <i>▶</i></a></div>
+      </div>
+      <div class="dots"></div>
+      <ul class="features">
+        <li><svg viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2M4 13h3v6H4zM17 13h3v6h-3zM18 19c0 2-2 3-5 3"/></svg><div>پشتیبانی حرفه‌ای<small>همراه شما در مسیر رشد</small></div></li>
+        <li><svg viewBox="0 0 24 24"><path d="M6 3h12l4 6-10 12L2 9zM2 9h20M8 9l4 12 4-12-4-6z"/></svg><div>طراحی خلاقانه<small>متفاوت و چشم‌نواز</small></div></li>
+        <li><svg viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 10-13h-6z"/></svg><div>سرعت بالا<small>عملکرد بی‌نقص</small></div></li>
+      </ul>
+    </section>
+<section class="sec manifesto" data-k="manifesto" style="--h:2.2"><div class="stick"><p class="words">سایت فقط یک آدرس در اینترنت نیست. اولین برخورد مشتری با شماست. ما کاری می‌کنیم که این برخورد را یادش بماند.</p></div></section>
+{% for product in products %}<section class="sec product" data-k="product" data-n="{{ forloop.counter0 }}" data-name="{{ product.name }}" data-color="{{ product.color }}" data-img="{% if product.image %}{{ product.image.url }}{% endif %}"{% if forloop.first %} id="products"{% endif %} style="--h:1.7;--c:{{ product.color }}"><div class="stick">
+  <div class="ghost" aria-hidden="true">{{ product.name }}</div>
+  <div class="info{% cycle '' ' flip' %}">
+    <span class="count">محصول {{ forloop.counter }} از {{ products|length }}</span>
+    <h2>{{ product.name }}</h2>
+    {% if product.tagline %}<h3>{{ product.tagline }}</h3>{% endif %}
+    <p>{{ product.description }}</p>
+    <ul>{% for f in product.feature_list %}<li style="--d:{{ forloop.counter }}">{{ f }}</li>{% endfor %}</ul>
+    {% if product.price %}<strong class="price">{{ product.price }}</strong>{% endif %}
+    <a class="pill big" href="#contact" data-pick="{{ product.name }}">← همین را می‌خواهم</a>
+  </div>
+</div></section>
+{% endfor %}<section class="sec dive" data-k="dive" style="--h:2.8"><div class="stick"><h2 class="d1">بیایید <em>نزدیک‌تر</em></h2><div class="d2"><h2>حالا داخلِ <em>مدارید.</em></h2><p>هر پیکسلِ این‌جا با دلیل چیده شده است.</p></div></div></section>
+<section class="sec anatomy" data-k="anatomy" style="--h:5"><div class="stick"><div class="head"><small>کالبدشکافی یک سایت</small><h2>زیرِ پوستِ<br><em>یک تجربه‌ی خوب</em></h2></div><ol class="layers"><li><b>۰۱</b><h3>ایده</h3><p>کسب‌وکار و مخاطبتان را می‌شناسیم.</p></li><li><b>۰۲</b><h3>طرح اولیه</h3><p>اسکلت صفحه‌ها و مسیر مشتری را می‌چینیم.</p></li><li><b>۰۳</b><h3>طراحی</h3><p>رنگ، فونت و حرکت؛ هویتی که مال شماست.</p></li><li><b>۰۴</b><h3>کدنویسی</h3><p>تمیز، سبک و سریع ساخته می‌شود.</p></li><li><b>۰۵</b><h3>انتشار</h3><p>می‌رود روی مدار و مشتری می‌بیندش.</p></li></ol></div></section>
+<div class="marquee " aria-hidden="true"><div>{% for service in services %}{{ service.title }} ✦ {% endfor %}{% for service in services %}{{ service.title }} ✦ {% endfor %}</div><div>{% for service in services %}{{ service.title }} ✦ {% endfor %}{% for service in services %}{{ service.title }} ✦ {% endfor %}</div></div><section class="sec services" data-k="services" id="services" style="--h:{% widthratio services|length|add:3 2 1 %}"><div class="stick"><h2>چه خدماتی داریم<em>؟</em></h2><div class="track">{% for service in services %}<article class="card"><i>{{ service.icon }}</i><h3>{{ service.title }}</h3><p>{{ service.description }}</p><a href="#contact" data-pick="{{ service.title }}">درخواست مشاوره ←</a></article>{% endfor %}<article class="card"><i>↗</i><h3>شروع پروژه</h3><p>چند خط بنویسید؛ باقی مسیر را با هم می‌رویم.</p><a href="#contact">درخواست مشاوره ←</a></article></div></div></section>
+<section class="sec devices" data-k="devices" style="--h:2"><div class="stick"><div class="copy"><h2>روی هر صفحه‌ای<br><em>می‌درخشد.</em></h2><p>مشتری شما بیشتر با موبایل می‌آید. طراحی از همان اول برای موبایل و دسکتاپ با هم انجام می‌شود.</p></div></div></section>
+<section class="sec compare" data-k="compare" style="--h:1.6"><div class="stick"><h2>معمولی <em>یا مداری؟</em></h2><p>دسته را بکشید.</p><div class="ba"><canvas class="after" width="1280" height="800"></canvas><canvas class="before" width="1280" height="800"></canvas><i class="line"></i><input type="range" min="0" max="100" value="50" aria-label="مقایسه قبل و بعد"></div></div></section>
+<section class="sec play" data-k="play" id="play" style="--h:2"><div class="stick"><div class="copy glass"><small>امتحان کنید</small><h2>سایت <em>شما</em><br>چه شکلی می‌شود؟</h2><p>اسم کسب‌وکارتان را بنویسید و یک رنگ بردارید. همین حالا روی لپ‌تاپ ببینیدش.</p><input id="bname" maxlength="18" placeholder="مثلاً کافه باران" aria-label="اسم کسب‌وکار"><div class="swatches"><button type="button" style="--c:#8417ff" data-c="#8417ff" aria-label="بنفش"></button><button type="button" style="--c:#ff2e88" data-c="#ff2e88" aria-label="سرخابی"></button><button type="button" style="--c:#0a84ff" data-c="#0a84ff" aria-label="آبی"></button><button type="button" style="--c:#00b386" data-c="#00b386" aria-label="سبز"></button><button type="button" style="--c:#ff7a18" data-c="#ff7a18" aria-label="نارنجی"></button></div></div></div></section>
+<section class="sec speed" data-k="speed" style="--h:2"><div class="stick"><h2>سریع،<br><em>مثل نور.</em></h2><p>صفحه‌ی سبک یعنی مشتری منتظر نمی‌ماند.</p></div></section>
+<section class="sec work" data-k="work" id="work" style="--h:1.8"><div class="stick"><h2>طرح‌های <em>مفهومی</em></h2><p>نمونه‌ایده برای کسب‌وکارهای مختلف؛ بکشید و بچرخانید.</p><div class="ring3d"><div></div></div></div></section>
+<section class="sec process" data-k="process" id="process" style="--h:2.6"><div class="stick"><h2>مسیرِ <em>همکاری</em></h2><div class="path"><i></i><div class="stop"><b>۱</b><h3>گفت‌وگو</h3><p>ایده‌تان را می‌شنویم.</p></div><div class="stop"><b>۲</b><h3>نقشه</h3><p>صفحه‌ها و امکانات را مشخص می‌کنیم.</p></div><div class="stop"><b>۳</b><h3>ساخت</h3><p>طراحی می‌کنیم، می‌بینید، نظر می‌دهید.</p></div><div class="stop"><b>۴</b><h3>پرتاب</h3><p>منتشر می‌شود و همراهتان می‌مانیم.</p></div></div></div></section>
+<section class="sec faq" data-k="faq"><h2>شاید <em>بپرسید</em></h2><details class="glass"><summary>هزینه‌ی طراحی سایت چقدر است؟</summary><p>به تعداد صفحه‌ها و امکانات بستگی دارد. درخواستتان را بفرستید تا بعد از گفت‌وگو برآورد بدهیم.</p></details><details class="glass"><summary>چقدر زمان می‌برد؟</summary><p>بعد از مشخص شدن محدوده‌ی پروژه، زمان‌بندی را با هم می‌بندیم.</p></details><details class="glass"><summary>متن و عکس آماده ندارم. مشکلی نیست؟</summary><p>از همان گفت‌وگوی اول بگویید تا در نقشه‌ی پروژه برایش برنامه بگذاریم.</p></details><details class="glass"><summary>سایت روی موبایل هم درست دیده می‌شود؟</summary><p>بله، طراحی برای موبایل بخشی از خود کار است.</p></details></section>
+<section class="sec contact" data-k="contact" id="contact"><div class="copy"><h2>پروژه بعدی؟ <em>از همین‌جا.</em></h2><form method="post" action="{% url 'contact' %}">{% csrf_token %}
+          {% if messages %}{% for message in messages %}<div class="message {{ message.tags }}">{{ message }}</div>{% endfor %}{% endif %}
+          <input name="name" required maxlength="120" placeholder="اسم تو" aria-label="اسم تو">
+          <input name="phone" required maxlength="120" placeholder="شماره تماس یا ایمیل" aria-label="راه ارتباطی">
+          <select name="service" aria-label="نوع پروژه">{% for service in services %}<option value="{{ service.title }}">{{ service.title }}</option>{% endfor %}{% for product in products %}<option value="{{ product.name }}">{{ product.name }}</option>{% endfor %}<option value="سایر / مشاوره">سایر / مشاوره</option></select>
+          <textarea name="message" rows="2" placeholder="ایده‌ات رو بنویس..." aria-label="توضیحات"></textarea>
+          <button class="pill big" type="submit">← ارسال درخواست</button>
+          <small>اطلاعاتت فقط برای پیگیری همین درخواست استفاده می‌شه.</small>
+        </form><footer>© ۲۰۲۶ MADAR STUDIO</footer></div></section>
+  </main>
+  <script src="{% static 'js/main.js' %}"></script>
+</body></html>
