@@ -18,7 +18,8 @@ const themeHooks = [];
 /* ---------- page ---------- */
 const sections = $('.sec'), nav = q('.nav'), links = $('.nav nav a'), menu = q('.nav nav'), burger = q('.burger');
 burger.onclick = () => burger.setAttribute('aria-expanded', menu.classList.toggle('open'));
-menu.onclick = () => menu.classList.remove('open');
+const shut = () => { menu.classList.remove('open'); burger.setAttribute('aria-expanded', 'false'); };
+menu.onclick = shut; addEventListener('keydown', e => e.key === 'Escape' && shut()); addEventListener('pointerdown', e => nav.contains(e.target) || shut());
 const words = q('.words'); words.innerHTML = words.textContent.trim().split(/\s+/).map(w => `<span>${w}</span>`).join(' ');
 const wordEls = $('.words span'), layerEls = $('.layers li'), stops = $('.stop'), track = q('.track'), path = q('.path'), d1 = q('.d1'), d2 = q('.d2');
 const rail = q('.rail');
@@ -26,25 +27,31 @@ sections.forEach(s => { const b = document.createElement('button'); b.tabIndex =
 
 // where we are: section index, its inner progress p, and blend t towards the next one
 const at = { i: 0, p: 0, t: 0 };
+const narrow = matchMedia('(max-width:800px), (max-width:1100px) and (orientation:portrait)');
+const M$ = new Map(), top$ = e => M$.get(e)[0], h$ = e => M$.get(e)[1];
+let vh = innerHeight, trackRun = 0, queued = false;
+function measure() { vh = innerHeight; sections.forEach(e => M$.set(e, [e.offsetTop, e.offsetHeight])); trackRun = Math.max(0, track.scrollWidth - innerWidth); queue(); }
+function queue() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; onScroll(); }); } }
 function onScroll() {
+  if (!M$.size) return;
   let i = 0;
   while (i < sections.length - 1 && scrollY >= sections[i + 1].offsetTop) i++;
-  const s = sections[i], run = Math.max(1, s.offsetHeight - innerHeight), y = scrollY - s.offsetTop;
+  const s = sections[i], run = Math.max(1, h$(s) - vh), y = scrollY - top$(s);
   at.i = i; at.p = clamp(y / run); at.t = 0;
   const next = sections[i + 1];
-  if (next) { const from = Math.max(s.offsetTop + s.offsetHeight - innerHeight, next.offsetTop - innerHeight); at.t = clamp((scrollY - from) / Math.max(1, next.offsetTop - from)); if (at.t > 0) at.p = 1; }
-  const prog = k => { const e = q('.sec.' + k); return clamp((scrollY - e.offsetTop) / Math.max(1, e.offsetHeight - innerHeight)); };
+  if (next) { const from = Math.max(top$(s) + h$(s) - vh, top$(next) - vh); at.t = clamp((scrollY - from) / Math.max(1, top$(next) - from)); if (at.t > 0) at.p = 1; }
+  const prog = k => { const e = q('.sec.' + k); return clamp((scrollY - top$(e)) / Math.max(1, h$(e) - vh)); };
   const m = prog('manifesto'), mEl = q('.sec.manifesto');
-  wordEls.forEach((w, k) => w.classList.toggle('on', scrollY > mEl.offsetTop - innerHeight * .3 && k <= (m * 1.35) * wordEls.length));
+  wordEls.forEach((w, k) => w.classList.toggle('on', scrollY > top$(mEl) - vh * .3 && k <= (m * 1.35) * wordEls.length));
   const d = prog('dive'); d1.style.opacity = 1 - seg(d, .15, .4); d2.style.opacity = seg(d, .72, .88) * (1 - seg(d, .97, 1) * .4);
   const a = prog('anatomy'), k = Math.min(4, Math.floor(a * 5));
   layerEls.forEach((li, n) => li.classList.toggle('on', n === k));
-  const sv = prog('services'); track.style.transform = `translateX(${sv * Math.max(0, track.scrollWidth - innerWidth)}px)`;
+  const sv = prog('services'); track.style.transform = `translateX(${sv * trackRun}px)`;
   const pr = seg(prog('process'), 0, .8); path.style.setProperty('--g', pr);
   stops.forEach((el, n) => el.classList.toggle('on', pr >= n / 4 + .02));
   const cur = at.t > .5 ? i + 1 : i;
   sections.forEach((el, n) => el.classList.toggle('on', n === cur));
-  products.forEach(el => el.style.setProperty('--sp', clamp((scrollY - el.offsetTop + innerHeight) / (el.offsetHeight + innerHeight))));
+  products.forEach(el => Math.abs(top$(el) - scrollY) < vh * 3 && el.style.setProperty('--sp', clamp((scrollY - top$(el) + vh) / (h$(el) + vh))));
   const want = sections[cur].dataset.color || userColor;
   if (want !== ACC) setTheme(want);
   nav.classList.toggle('solid', scrollY > 30);
@@ -52,7 +59,8 @@ function onScroll() {
   links.forEach(l => l.classList.toggle('on', l.hash === '#' + id));
   [...rail.children].forEach((b, n) => b.classList.toggle('on', n === (at.t > .5 ? i + 1 : i)));
 }
-addEventListener('scroll', onScroll, { passive: true }); addEventListener('resize', onScroll);
+addEventListener('scroll', queue, { passive: true }); addEventListener('resize', measure);
+new ResizeObserver(measure).observe(q('main'));
 
 /* products: each one gets its own scene and colour */
 const products = $('.sec.product');
@@ -62,9 +70,9 @@ $('[data-pick]').forEach(a => a.addEventListener('click', () => { q('select[name
 $('.count').forEach(el => el.textContent = el.textContent.replace(/\d/g, d => (+d).toLocaleString('fa-IR')));
 
 /* cursor + magnetic buttons */
-const cursor = q('.cursor'); let cx = -100, cy = -100, tx = -100, ty = -100;
-addEventListener('pointermove', e => { tx = e.clientX; ty = e.clientY; cursor.classList.toggle('big', !!e.target.closest('a,button,input,summary,.ring3d,.ba,select,textarea')); }, { passive: true });
-(function follow() { cx += (tx - cx) * .2; cy += (ty - cy) * .2; cursor.style.transform = `translate(${cx}px,${cy}px)`; requestAnimationFrame(follow); })();
+const cursor = q('.cursor'); let moving = false, cx = -100, cy = -100, tx = -100, ty = -100;
+addEventListener('pointermove', e => { tx = e.clientX; ty = e.clientY; if (!moving && e.pointerType === 'mouse') { moving = true; requestAnimationFrame(follow); } cursor.classList.toggle('big', !!e.target.closest('a,button,input,summary,.ring3d,.ba,select,textarea')); }, { passive: true });
+function follow() { cx += (tx - cx) * .2; cy += (ty - cy) * .2; cursor.style.transform = `translate(${cx}px,${cy}px)`; moving = Math.abs(tx - cx) + Math.abs(ty - cy) > .3; if (moving) requestAnimationFrame(follow); }
 $('.pill').forEach(b => { b.addEventListener('pointermove', e => { const r = b.getBoundingClientRect(); b.style.translate = `${(e.clientX - r.left - r.width / 2) * .18}px ${(e.clientY - r.top - r.height / 2) * .3}px`; }); b.addEventListener('pointerleave', () => b.style.translate = ''); });
 
 /* ---------- what the laptop screen shows ---------- */
@@ -162,12 +170,13 @@ function buildCarousel() {
   host.onpointerdown = e => { drag = e.clientX; host.setPointerCapture(e.pointerId); };
   host.onpointermove = e => { if (drag === null) return; vel = (e.clientX - drag) * .25; angle += vel; drag = e.clientX; };
   host.onpointerup = host.onpointercancel = () => drag = null;
+  let radius = 0;
+  new ResizeObserver(() => { radius = drum.clientWidth * 1.05; [...drum.children].forEach((f, i) => f.style.transform = `rotateY(${i * 60}deg) translateZ(${radius}px)`); }).observe(drum);
   (function spin() {
     if (seen) {
       if (drag === null) { vel *= .94; angle += vel + (calm ? 0 : .14); }
-      const r = drum.clientWidth * 1.05;
-      drum.style.transform = `translateZ(${-r}px) rotateY(${angle}deg)`;
-      [...drum.children].forEach((f, i) => { f.style.transform = `rotateY(${i * 60}deg) translateZ(${r}px)`; });
+      
+      drum.style.transform = `translateZ(${-radius}px) rotateY(${angle}deg)`;
     }
     requestAnimationFrame(spin);
   })();
@@ -183,7 +192,7 @@ let engine = null;
 fontsReady.then(() => {
   buildCompare(); buildCarousel();
   try { engine = start(); } catch (e) { console.warn('3D disabled', e); }
-  onScroll();
+  measure();
 });
 
 /* ---------- playground ---------- */
@@ -196,11 +205,11 @@ q('#bname').oninput = e => { bizName = e.target.value.trim(); engine?.redraw(); 
 
 function start() {
   const canvas = q('#space');
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(35, 1, .1, 120);
   camera.position.z = 12;
-  const mobile = () => innerWidth <= 800;
+  const mobile = () => narrow.matches;
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), .04).texture;
 
@@ -210,7 +219,7 @@ function start() {
 
   /* nebula backdrop */
   const sky = { uT: { value: 0 }, uC: { value: new THREE.Color(ACC) }, uS: { value: 0 }, uA: { value: 1 } };
-  const back = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+  const skyPass = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
     uniforms: sky, depthWrite: false, depthTest: false,
     vertexShader: 'varying vec2 u; void main(){ u = uv; gl_Position = vec4(position.xy, 1., 1.); }',
     fragmentShader: `varying vec2 u; uniform float uT, uS, uA; uniform vec3 uC;
@@ -228,6 +237,11 @@ function start() {
         #include <colorspace_fragment>
       }`,
   }));
+  // the costly nebula is drawn small, every other frame, then stretched
+  const skyRT = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: false }), skyScene = new THREE.Scene();
+  skyPass.frustumCulled = false; skyScene.add(skyPass);
+  const back = new THREE.Mesh(skyPass.geometry, new THREE.ShaderMaterial({ uniforms: { map: { value: skyRT.texture } }, depthWrite: false, depthTest: false, vertexShader: skyPass.material.vertexShader,
+    fragmentShader: 'varying vec2 u; uniform sampler2D map; void main(){ gl_FragColor = texture2D(map, u);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}' }));
   back.renderOrder = -10; back.frustumCulled = false; scene.add(back);
   /* laptop */
   const laptop = new THREE.Group(), body = new THREE.Group(); laptop.add(body); scene.add(laptop);
@@ -257,14 +271,14 @@ function start() {
   const orbit = new THREE.Group(); laptop.add(orbit);
   const curve = new THREE.EllipseCurve(0, 0, 3.25, 1.15);
   const path3 = new THREE.CatmullRomCurve3(curve.getPoints(120).slice(0, -1).map(p => V(p.x, 0, p.y)), true);
-  [[.012, 0xf0dcff, 1], [.036, 0xa74dff, .45], [.1, 0x8417ff, .11]].forEach(([r, c, o]) => orbit.add(new THREE.Mesh(new THREE.TubeGeometry(path3, 200, r, 10, true), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, depthWrite: false, blending: THREE.AdditiveBlending }))));
+  [[.012, 0xf0dcff, 1], [.036, 0xa74dff, .45], [.1, 0x8417ff, .11]].forEach(([r, c, o]) => orbit.add(new THREE.Mesh(new THREE.TubeGeometry(path3, 128, r, 6, true), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, depthWrite: false, blending: THREE.AdditiveBlending }))));
   const comets = [0, .5].map(() => glow(0xe6ccff, .9, .38, .38, orbit));
 
 
   /* planet */
   const planet = new THREE.Group(); scene.add(planet);
   const pu = { uC: { value: new THREE.Color(ACC) }, uT: sky.uT };
-  planet.add(new THREE.Mesh(new THREE.SphereGeometry(1, 128, 96), new THREE.ShaderMaterial({
+  planet.add(new THREE.Mesh(new THREE.SphereGeometry(1, 64, 48), new THREE.ShaderMaterial({
     uniforms: pu, transparent: true,
     vertexShader: 'varying vec3 n, p; void main(){ n = normalize(normalMatrix*normal); p = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
     fragmentShader: `varying vec3 n, p; uniform vec3 uC; uniform float uT;
@@ -288,7 +302,7 @@ function start() {
   const noise = (x, y) => { const i = Math.floor(x), j = Math.floor(y), f = x - i, h = y - j, u = f * f * (3 - 2 * f), v = h * h * (3 - 2 * h); return (hash(i, j) * (1 - u) + hash(i + 1, j) * u) * (1 - v) + (hash(i, j + 1) * (1 - u) + hash(i + 1, j + 1) * u) * v; };
   const ridge = (x, y) => { let s = 0, a = .55, f = 1; for (let o = 0; o < 4; o++) { s += a * (1 - Math.abs(noise(x * f, y * f) * 2 - 1)) ** 2; a *= .42; f *= 2.05; } return s; };
   const bump = (x, c, w) => Math.exp(-(((x - c) / w) ** 2));
-  const terrain = new THREE.PlaneGeometry(30, 7, 360, 110); terrain.rotateX(-Math.PI / 2);
+  const terrain = new THREE.PlaneGeometry(30, 7, narrow.matches ? 160 : 240, narrow.matches ? 50 : 76); terrain.rotateX(-Math.PI / 2);
   const tp = terrain.attributes.position, colors = [];
   for (let i = 0; i < tp.count; i++) {
     const x = tp.getX(i), z = tp.getZ(i);
@@ -338,11 +352,14 @@ function start() {
   const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .55, .5, .82);
   composer.addPass(bloom); composer.addPass(new OutputPass());
 
-  let hw, hh;
-  function resize() {
-    const w = innerWidth, h = canvas.clientHeight || innerHeight, r = Math.min(devicePixelRatio, mobile() ? 1.5 : 1.75);
+  let hw, hh, q$ = 1, lastW, lastH, frames = 0, slow = 0, count$ = 0;
+  function resize(force) {
+    const w = innerWidth, h = canvas.clientHeight || innerHeight;
+    if (force !== true && w === lastW && h === lastH) return; lastW = w; lastH = h;
+    const r = Math.min(devicePixelRatio, mobile() ? 1.25 : 1.35) * q$;
     renderer.setPixelRatio(r); renderer.setSize(w, h, false); composer.setPixelRatio(r); composer.setSize(w, h);
-    camera.aspect = w / h; camera.updateProjectionMatrix(); sky.uA.value = w / h; bloom.enabled = !mobile();
+    skyRT.setSize(Math.ceil(w / 3), Math.ceil(h / 3));
+    camera.aspect = w / h; camera.updateProjectionMatrix(); sky.uA.value = w / h; bloom.enabled = !mobile() && q$ > .7;
     hh = Math.tan(THREE.MathUtils.degToRad(17.5)) * 12; hw = hh * camera.aspect;
   }
   addEventListener('resize', resize); resize();
@@ -391,6 +408,8 @@ function start() {
     const dt = Math.min(.05, Math.max(0, (now - last) / 1000)); last = now;
     if (root.classList.contains('loaded')) born += dt; if (!calm) t += dt;
     m2.x += (mouse.x - m2.x) * .05; m2.y += (mouse.y - m2.y) * .05;
+    // weak device: lower resolution step by step until frames keep up
+    if (born > 3 && dt < .05) { slow += dt; if (++count$ === 90) { if (slow / 90 > .022 && q$ > .65) { q$ -= .15; resize(true); } slow = count$ = 0; } }
     const A = pose(at.i, at.p); let T = A, arc = 0;
     if (at.t > 0 && at.i < sections.length - 1) {
       const B = pose(at.i + 1, 0), e = ease(at.t); arc = Math.sin(e * Math.PI); T = {};
@@ -449,7 +468,8 @@ function start() {
     }
     tint.set(ACC); sky.uC.value.lerp(tint, k * .6); pu.uC.value.copy(sky.uC.value);
     sky.uT.value = t; sky.uS.value = scrollY / innerHeight;
-    composer.render();
+    if (!(frames++ & 1)) { renderer.setRenderTarget(skyRT); renderer.render(skyScene, camera); renderer.setRenderTarget(null); }
+    if (bloom.enabled) composer.render(); else renderer.render(scene, camera);
   });
 
   return {
