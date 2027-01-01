@@ -5,9 +5,27 @@
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="description" content="مدار؛ مسیر رشد دیجیتال شما. طراحی سایت‌های مدرن، سریع و حرفه‌ای.">
   <meta name="theme-color" content="#05030a">
+  <meta name="color-scheme" content="dark">
   <title>مدار — مسیر رشد دیجیتال شما</title>
   <link rel="preload" href="{% static 'fonts/Vazirmatn.woff2' %}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{% static 'js/main.js' %}" as="script">
   <link rel="stylesheet" href="{% static 'css/style.css' %}">
+  <script>
+    /* لودر و کلاس .js پیش از باندل اجرا می‌شوند تا نمای اول منتظر ۱۴۸KB جاوااسکریپت نماند */
+    (function () {
+      var r = document.documentElement, t = Date.now();
+      r.classList.add('js');
+      function done() { r.classList.add('loaded'); }
+      if (document.hidden) { done(); return; }
+      (function tick() {
+        var n = Math.min(100, (Date.now() - t) * 4 / 35 | 0), b = r.querySelector('.loader b'), i = r.querySelector('.loader i');
+        if (b) { b.textContent = n.toLocaleString('fa-IR'); i.style.setProperty('--n', n); }
+        if (n < 100) requestAnimationFrame(tick); else setTimeout(done, 200);
+      })();
+      setTimeout(done, 2600);
+    })();
+  </script>
+  <script defer src="{% static 'js/main.js' %}"></script>
 </head>
 <body>
   <div class="loader"><b>۰</b><span>در حال ورود به مدار</span><i></i></div>
@@ -70,5 +88,4 @@
           <small>اطلاعاتت فقط برای پیگیری همین درخواست استفاده می‌شه.</small>
         </form><footer>© ۲۰۲۶ MADAR STUDIO</footer></div></section>
   </main>
-  <script src="{% static 'js/main.js' %}"></script>
 </body></html>

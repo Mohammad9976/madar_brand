@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import { ACESFilmicToneMapping, AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CatmullRomCurve3, Color, DirectionalLight, DoubleSide, EllipseCurve, Float32BufferAttribute, Group, HalfFloatType, HemisphereLight, InstancedMesh, LineBasicMaterial, LineSegments, MathUtils, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PMREMGenerator, PerspectiveCamera, PlaneGeometry, Points, PointsMaterial, SRGBColorSpace, Scene, ShaderMaterial, SphereGeometry, Sprite, SpriteMaterial, TubeGeometry, Vector2, Vector3, WebGLRenderTarget, WebGLRenderer } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -12,8 +12,10 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), ease = v => v * v * (3 - 2 * v), lerp = (a, b, t) => a + (b - a) * t;
 const seg = (p, a, b) => ease(clamp((p - a) / (b - a)));
 let ACC = '#8417ff', bizName = '';
-const mixc = (a, b, t) => '#' + new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString();
+const rgb = c => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
+const mixc = (a, b, t) => { const A = rgb(a), B = rgb(b); return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
 const themeHooks = [];
+const POSE_KEYS = 'x y z s rx ry rz lid o ph phx ly spread focus wp px py ps ld flat'.split(' ');
 
 /* ---------- page ---------- */
 const sections = $('.sec'), nav = q('.nav'), links = $('.nav nav a'), menu = q('.nav nav'), burger = q('.burger');
@@ -22,45 +24,65 @@ const shut = () => { menu.classList.remove('open'); burger.setAttribute('aria-ex
 menu.onclick = shut; addEventListener('keydown', e => e.key === 'Escape' && shut()); addEventListener('pointerdown', e => nav.contains(e.target) || shut());
 const words = q('.words'); words.innerHTML = words.textContent.trim().split(/\s+/).map(w => `<span>${w}</span>`).join(' ');
 const wordEls = $('.words span'), layerEls = $('.layers li'), stops = $('.stop'), track = q('.track'), path = q('.path'), d1 = q('.d1'), d2 = q('.d2');
-const rail = q('.rail');
-sections.forEach(s => { const b = document.createElement('button'); b.tabIndex = -1; b.onclick = () => scrollTo({ top: s.offsetTop, behavior: 'smooth' }); rail.append(b); });
+const rail = q('.rail'), railBtns = [];
+sections.forEach(s => { const b = document.createElement('button'); b.tabIndex = -1; b.onclick = () => scrollTo({ top: s.offsetTop, behavior: 'smooth' }); rail.append(b); railBtns.push(b); });
 
 // where we are: section index, its inner progress p, and blend t towards the next one
 const at = { i: 0, p: 0, t: 0 };
 const narrow = matchMedia('(max-width:800px), (max-width:1100px) and (orientation:portrait)');
+// صحنه با دستگاهِ بیننده می‌آید: گوشی → موبایل، تبلت پرتره → تبلت، بقیه → لپ‌تاپ
+const formOf = () => innerWidth < 600 ? 'phone' : innerWidth < 1100 && innerHeight >= innerWidth ? 'pad' : 'desk';
+let FORM = formOf();
 const M$ = new Map(), top$ = e => M$.get(e)[0], h$ = e => M$.get(e)[1];
-let vh = innerHeight, trackRun = 0, queued = false;
-function measure() { vh = innerHeight; sections.forEach(e => M$.set(e, [e.offsetTop, e.offsetHeight])); trackRun = Math.max(0, track.scrollWidth - innerWidth); queue(); }
+const secFirst = {}; sections.forEach(el => { if (el.dataset.k && !(el.dataset.k in secFirst)) secFirst[el.dataset.k] = el; });
+const anchorId = (() => { let id = ''; return sections.map(s => s.id ? (id = s.id) : id); })();
+let vh = innerHeight, trackRun = 0, queued = false, measuring = false;
+let lastCur = -1, lastAnchor = null, lastSolid = null, lastLayer = -1, lastWords = -1, lastStops = -1;
+function measure() {
+  measuring = false;
+  vh = innerHeight;
+  sections.forEach(e => M$.set(e, [e.offsetTop, e.offsetHeight]));
+  trackRun = Math.max(0, track.scrollWidth - innerWidth);
+  onScroll();
+  root.classList.add('anim');
+}
+function queueMeasure() { if (!measuring) { measuring = true; requestAnimationFrame(measure); } }
 function queue() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; onScroll(); }); } }
 function onScroll() {
   if (!M$.size) return;
   let i = 0;
-  while (i < sections.length - 1 && scrollY >= sections[i + 1].offsetTop) i++;
+  while (i < sections.length - 1 && scrollY >= top$(sections[i + 1])) i++;
   const s = sections[i], run = Math.max(1, h$(s) - vh), y = scrollY - top$(s);
   at.i = i; at.p = clamp(y / run); at.t = 0;
   const next = sections[i + 1];
   if (next) { const from = Math.max(top$(s) + h$(s) - vh, top$(next) - vh); at.t = clamp((scrollY - from) / Math.max(1, top$(next) - from)); if (at.t > 0) at.p = 1; }
-  const prog = k => { const e = q('.sec.' + k); return clamp((scrollY - top$(e)) / Math.max(1, h$(e) - vh)); };
-  const m = prog('manifesto'), mEl = q('.sec.manifesto');
-  wordEls.forEach((w, k) => w.classList.toggle('on', scrollY > top$(mEl) - vh * .3 && k <= (m * 1.35) * wordEls.length));
+  const prog = k => { const e = secFirst[k]; return e ? clamp((scrollY - top$(e)) / Math.max(1, h$(e) - vh)) : 0; };
+  const mEl = secFirst.manifesto, m = prog('manifesto'), wc = scrollY > top$(mEl) - vh * .3 ? Math.floor(m * 1.35 * wordEls.length) : -1;
+  if (wc !== lastWords) { lastWords = wc; wordEls.forEach((w, k) => w.classList.toggle('on', k <= wc)); }
   const d = prog('dive'); d1.style.opacity = 1 - seg(d, .15, .4); d2.style.opacity = seg(d, .72, .88) * (1 - seg(d, .97, 1) * .4);
-  const a = prog('anatomy'), k = Math.min(4, Math.floor(a * 5));
-  layerEls.forEach((li, n) => li.classList.toggle('on', n === k));
-  const sv = prog('services'); track.style.transform = `translateX(${sv * trackRun}px)`;
+  const k = Math.min(4, Math.floor(prog('anatomy') * 5));
+  if (k !== lastLayer) { lastLayer = k; layerEls.forEach((li, n) => li.classList.toggle('on', n === k)); }
+  track.style.transform = `translateX(${prog('services') * trackRun}px)`;
   const pr = seg(prog('process'), 0, .8); path.style.setProperty('--g', pr);
-  stops.forEach((el, n) => el.classList.toggle('on', pr >= n / 4 + .02));
+  const sc = pr >= .77 ? 4 : pr >= .52 ? 3 : pr >= .27 ? 2 : pr >= .02 ? 1 : 0;
+  if (sc !== lastStops) { lastStops = sc; stops.forEach((el, n) => el.classList.toggle('on', n < sc)); }
   const cur = at.t > .5 ? i + 1 : i;
-  sections.forEach((el, n) => el.classList.toggle('on', n === cur));
-  products.forEach(el => Math.abs(top$(el) - scrollY) < vh * 3 && el.style.setProperty('--sp', clamp((scrollY - top$(el) + vh) / (h$(el) + vh))));
+  products.forEach(el => { const t = top$(el); if (Math.abs(t - scrollY) < vh * (narrow.matches ? 1.2 : 3)) el.style.setProperty('--sp', clamp((scrollY - t + vh) / (h$(el) + vh))); });
   const want = sections[cur].dataset.color || userColor;
   if (want !== ACC) setTheme(want);
-  nav.classList.toggle('solid', scrollY > 30);
-  const id = sections.slice(0, (at.t > .5 ? i + 1 : i) + 1).reverse().find(x => x.id).id;
-  links.forEach(l => l.classList.toggle('on', l.hash === '#' + id));
-  [...rail.children].forEach((b, n) => b.classList.toggle('on', n === (at.t > .5 ? i + 1 : i)));
+  const solid = scrollY > 30;
+  if (solid !== lastSolid) { lastSolid = solid; nav.classList.toggle('solid', solid); }
+  if (cur !== lastCur) {
+    lastCur = cur;
+    sections.forEach((el, n) => el.classList.toggle('on', n === cur));
+    railBtns.forEach((b, n) => b.classList.toggle('on', n === cur));
+  }
+  const anchor = anchorId[cur];
+  if (anchor !== lastAnchor) { lastAnchor = anchor; links.forEach(l => l.classList.toggle('on', l.hash === '#' + anchor)); }
 }
-addEventListener('scroll', queue, { passive: true }); addEventListener('resize', measure);
-new ResizeObserver(measure).observe(q('main'));
+addEventListener('scroll', queue, { passive: true });
+new ResizeObserver(queueMeasure).observe(q('main'));
+narrow.addEventListener('change', queueMeasure);
 
 /* products: each one gets its own scene and colour */
 const products = $('.sec.product');
@@ -69,24 +91,32 @@ $('[data-pick]').forEach(a => a.addEventListener('click', () => { q('select[name
 
 $('.count').forEach(el => el.textContent = el.textContent.replace(/\d/g, d => (+d).toLocaleString('fa-IR')));
 
-/* cursor + magnetic buttons */
+/* cursor + magnetic buttons (only for a real mouse: on touch they only cost frames) */
+const fine = matchMedia('(pointer:fine)');
 const cursor = q('.cursor'); let moving = false, cx = -100, cy = -100, tx = -100, ty = -100;
-addEventListener('pointermove', e => { tx = e.clientX; ty = e.clientY; if (!moving && e.pointerType === 'mouse') { moving = true; requestAnimationFrame(follow); } cursor.classList.toggle('big', !!e.target.closest('a,button,input,summary,.ring3d,.ba,select,textarea')); }, { passive: true });
+if (fine.matches) addEventListener('pointermove', e => { tx = e.clientX; ty = e.clientY; if (!moving && e.pointerType === 'mouse') { moving = true; requestAnimationFrame(follow); } cursor.classList.toggle('big', !!e.target.closest('a,button,input,summary,.ring3d,.ba,select,textarea')); }, { passive: true });
 function follow() { cx += (tx - cx) * .2; cy += (ty - cy) * .2; cursor.style.transform = `translate(${cx}px,${cy}px)`; moving = Math.abs(tx - cx) + Math.abs(ty - cy) > .3; if (moving) requestAnimationFrame(follow); }
-$('.pill').forEach(b => { b.addEventListener('pointermove', e => { const r = b.getBoundingClientRect(); b.style.translate = `${(e.clientX - r.left - r.width / 2) * .18}px ${(e.clientY - r.top - r.height / 2) * .3}px`; }); b.addEventListener('pointerleave', () => b.style.translate = ''); });
+if (fine.matches) $('.pill').forEach(b => { b.addEventListener('pointermove', e => { const r = b.getBoundingClientRect(); b.style.translate = `${(e.clientX - r.left - r.width / 2) * .18}px ${(e.clientY - r.top - r.height / 2) * .3}px`; }); b.addEventListener('pointerleave', () => b.style.translate = ''); });
 
 /* ---------- what the laptop screen shows ---------- */
 const W = 1280, H = 800, F = (px, w = 900) => `${w} ${px}px Vazirmatn, Tahoma`;
 function box(g, x, y, w, h, fill, r = 24) { g.fillStyle = fill; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); }
 function text(g, s, x, y, px, col = '#fff', align = 'right', w = 900) { g.font = F(px, w); g.fillStyle = col; g.textAlign = align; g.direction = /[؀-ۿ]/.test(s) ? 'rtl' : 'ltr'; g.fillText(s, x, y); }
 function grad(g, a, b) { const l = g.createLinearGradient(0, 0, W, H); l.addColorStop(0, a); l.addColorStop(1, b); g.fillStyle = l; g.fillRect(0, 0, W, H); }
+const pts = [[470, 800], [690, 560], [760, 520], [860, 330], [900, 300], [955, 190], [1000, 290], [1045, 320], [1110, 450], [1180, 480], [1280, 610], [1280, 800]];
+const rays = [[955, 190, 930, 420], [930, 420, 850, 560], [955, 190, 1030, 450], [900, 300, 800, 540], [1045, 320, 1060, 560]];
+let peakC;
 function peak(g) {
-  const pts = [[470, 800], [690, 560], [760, 520], [860, 330], [900, 300], [955, 190], [1000, 290], [1045, 320], [1110, 450], [1180, 480], [1280, 610], [1280, 800]];
-  const l = g.createLinearGradient(0, 190, 0, 760); l.addColorStop(0, '#b77bff'); l.addColorStop(.25, '#4a2090'); l.addColorStop(1, '#0c0618');
-  g.fillStyle = l; g.beginPath(); pts.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...p)); g.fill();
-  g.strokeStyle = '#d9b8ff55'; g.lineWidth = 3;
-  for (const [x, y, x2, y2] of [[955, 190, 930, 420], [930, 420, 850, 560], [955, 190, 1030, 450], [900, 300, 800, 540], [1045, 320, 1060, 560]]) { g.beginPath(); g.moveTo(x, y); g.lineTo(x2, y2); g.stroke(); }
-  for (let i = 0; i < 60; i++) { const x = 420 + i * 15, y = 700 + Math.sin(i * 7) * 45, r = g.createRadialGradient(x, y, 0, x, y, 110); r.addColorStop(0, '#a98cd018'); r.addColorStop(1, '#a98cd000'); g.fillStyle = r; g.fillRect(x - 110, y - 110, 220, 220); }
+  if (!peakC) {
+    peakC = make();
+    const q = peakC.getContext('2d');
+    const l = q.createLinearGradient(0, 190, 0, 760); l.addColorStop(0, '#b77bff'); l.addColorStop(.25, '#4a2090'); l.addColorStop(1, '#0c0618');
+    q.fillStyle = l; q.beginPath(); pts.forEach((p, i) => q[i ? 'lineTo' : 'moveTo'](...p)); q.fill();
+    q.strokeStyle = '#d9b8ff55'; q.lineWidth = 3;
+    for (const [x, y, x2, y2] of rays) { q.beginPath(); q.moveTo(x, y); q.lineTo(x2, y2); q.stroke(); }
+    for (let i = 0; i < 60; i++) { const x = 420 + i * 15, y = 700 + Math.sin(i * 7) * 45, r = q.createRadialGradient(x, y, 0, x, y, 110); r.addColorStop(0, '#a98cd018'); r.addColorStop(1, '#a98cd000'); q.fillStyle = r; q.fillRect(x - 110, y - 110, 220, 220); }
+  }
+  g.drawImage(peakC, 0, 0);
 }
 function chrome(g, ink = '#fff') { text(g, 'مدار', 80, 100, 50, ink, 'left'); g.fillStyle = ink; for (let i = 0; i < 3; i++) g.fillRect(1150, 65 + i * 16, 55, 5); }
 function concept(g, bg, ink, accent, brand, title, sub, art) {
@@ -148,23 +178,82 @@ const extra = [
   g => concept(g, '#e9eef3', '#14263a', '#2f6fed', 'املاک', 'خانه‌ی بعدی', 'جست‌وجوی ساده‌ی ملک', g => { g.fillStyle = '#2f6fed'; g.beginPath(); g.moveTo(90, 430); g.lineTo(340, 210); g.lineTo(590, 430); g.fill(); box(g, 150, 420, 380, 300, '#14263a'); box(g, 300, 540, 90, 180, '#e9eef3'); }),
   g => concept(g, '#0e1a14', '#e6fff0', '#2fd07f', 'آموزشگاه', 'یاد بگیر، رشد کن', 'ثبت‌نام دوره‌ها', g => { [200, 320, 440].forEach((h, i) => box(g, 110 + i * 170, 720 - h, 135, h, '#2fd07f', 30)); }),
 ];
-const shot = fn => { const c = make(); fn(c.getContext('2d')); return c; };
+// drawn at the size it is shown: same 16:10 space, scaled, so init does not push 1280×800 pixels
+const shot = (fn, w = W, h = H) => { const c = make(w, h), g = c.getContext('2d'); g.scale(w / W, h / H); fn(g); return c; };
+
+/* ---------- what a tablet in the hero shows: the same story, laid out for 768×1024 ---------- */
+const TBW = 768, TBH = 1024;
+const pgrad = (g, a, b) => { const l = g.createLinearGradient(0, 0, TBW, TBH); l.addColorStop(0, a); l.addColorStop(1, b); g.fillStyle = l; g.fillRect(0, 0, TBW, TBH); };
+const pchrome = (g, ink = '#fff') => { text(g, 'مدار', 706, 96, 44, ink); ['تماس', 'درباره', 'خانه'].forEach((s, i) => text(g, s, 500 - i * 140, 92, 26, ink, 'right', 500)); };
+const pbtn = (g, x, y, w, h, col, s, px = 32, ink = '#fff') => { box(g, x, y, w, h, col, h / 2); text(g, s, x + w / 2, y + h / 2 + px * .34, px, ink, 'center'); };
+const pcards = (g, y, h = 60, col = '#ffffff16') => [0, 1, 2].forEach(i => box(g, 48 + i * 240, y, 216, h, col, 18));
+const pviews = [];
+pviews[0] = g => { pgrad(g, '#04020a', mixc(ACC, '#05030a', .7)); pchrome(g);
+  g.fillStyle = ACC; g.beginPath(); g.arc(384, 300, 152, 0, 7); g.fill();
+  g.strokeStyle = '#fff'; g.lineWidth = 6; g.beginPath(); g.ellipse(384, 300, 214, 63, -.35, 0, 7); g.stroke();
+  text(g, 'Dream Bigger', 706, 505, 60, '#fff', 'right'); text(g, 'Grow Further', 706, 585, 60, '#fff', 'right');
+  pbtn(g, 456, 665, 250, 76, ACC, 'شروع پروژه'); pcards(g, 810); };
+pviews[1] = g => { pgrad(g, '#10062a', '#05030c'); pchrome(g); text(g, 'سایت اختصاصی شما', 706, 230, 50);
+  box(g, 470, 268, 236, 18, '#ffffff55'); box(g, 540, 304, 166, 18, '#ffffff33'); pbtn(g, 470, 348, 236, 72, ACC, 'مشاهده', 28);
+  box(g, 60, 470, 648, 300, ACC, 26); box(g, 92, 502, 270, 180, '#c79bff', 90); pcards(g, 810, 160, '#ffffff14'); };
+pviews[2] = g => { pgrad(g, '#1a0730', '#06030c'); pchrome(g); text(g, 'فروشگاه شما', 384, 180, 44, '#fff', 'center');
+  [0, 1, 2, 3].forEach(i => { const x = 48 + (i % 2) * 372, y = 230 + ((i / 2) | 0) * 390;
+    box(g, x, y, 348, 350, '#ffffff12', 24); box(g, x + 26, y + 26, 296, 186, [ACC, '#d43cff', '#4d5bff', '#ff9d4d'][i], 18);
+    box(g, x + 110, y + 232, 130, 30, '#ffffff66', 15); pbtn(g, x + 74, y + 280, 200, 54, ACC, 'خرید', 26); }); };
+pviews[3] = g => { pgrad(g, '#0c0522', mixc(ACC, '#05030a', .76)); pchrome(g);
+  [['سلام! برای کارم سایت می‌خوام.', 1, 220], ['عالیه! از کسب‌وکارت بگو.', 0, 400], ['یه فروشگاه کوچیک دارم.', 1, 580], ['پس با هم نقشه‌ی راه می‌چینیم ✦', 0, 760]]
+    .forEach(([s, me, y]) => { box(g, me ? 268 : 60, y, 440, 140, me ? ACC : '#ffffff1c', 48); text(g, s, me ? 660 : 460, y + 88, 32, '#fff', 'right', 600); }); };
+const pconcept = (bg, ink, acc, brand, title, sub, art) => g => { g.fillStyle = bg; g.fillRect(0, 0, TBW, TBH); pchrome(g, ink);
+  text(g, brand, 706, 200, 40, ink); text(g, title, 706, 300, 62, ink); text(g, sub, 706, 358, 28, ink, 'right', 400);
+  art(g); pbtn(g, 406, 880, 300, 80, acc, 'مشاهده بیشتر', 30, bg); };
+pviews[4] = pconcept('#f3e6d4', '#2c1a10', '#a8581f', 'کافه', 'بوی قهوه‌ی تازه', 'یک فنجان حال خوب', g => { g.fillStyle = '#a8581f'; g.beginPath(); g.arc(384, 610, 210, 0, 7); g.fill(); box(g, 272, 550, 210, 190, '#fff8ee', 40); });
+pviews[7] = g => { pgrad(g, '#05030c', mixc(ACC, '#05030a', .7)); pchrome(g); text(g, 'نقشه‌ی راه', 706, 200, 46);
+  g.strokeStyle = '#a64dff'; g.lineWidth = 9; g.beginPath(); g.moveTo(150, 330); g.bezierCurveTo(620, 430, 140, 630, 600, 790); g.stroke();
+  [[150, 330, 'شناخت'], [520, 405, 'طراحی'], [240, 610, 'توسعه'], [600, 790, 'انتشار']].forEach(([x, y, s]) => { g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, 22, 0, 7); g.fill(); text(g, s, x, y + 74, 32, '#fff', 'center'); }); };
+pviews[8] = g => { pgrad(g, '#1c0848', '#05030c'); pchrome(g); text(g, 'بیا شروع کنیم', 706, 420, 62);
+  pbtn(g, 406, 470, 300, 84, ACC, '← شروع پروژه', 30); pcards(g, 620, 84, '#ffffff14'); pcards(g, 730, 84, '#ffffff0e'); };
+pviews[9] = g => { pgrad(g, mixc(ACC, '#000000', .8), mixc(ACC, '#000000', .45)); const name = bizName || 'کسب‌وکار شما';
+  text(g, name, 706, 110, 40); g.fillStyle = ACC; g.beginPath(); g.arc(384, 420, 180, 0, 7); g.fill();
+  g.fillStyle = '#ffffff22'; g.beginPath(); g.arc(450, 350, 90, 0, 7); g.fill(); text(g, [...name][0], 384, 486, 170, '#fff', 'center');
+  text(g, name, 706, 700, name.length > 12 ? 52 : 66); text(g, 'به دنیای ما خوش آمدید', 706, 758, 30, '#ffffffbb', 'right', 400);
+  pbtn(g, 406, 806, 300, 78, ACC, 'همین حالا ببینید', 28); pcards(g, 928); };
+products.forEach(el => {
+  const color = el.dataset.color, name = el.dataset.name, img = el.dataset.img ? Object.assign(new Image(), { src: el.dataset.img }) : null;
+  if (img) img.onload = () => engine?.redraw();
+  pviews[10 + +el.dataset.n] = g => {
+    if (img?.complete && img.naturalWidth) { const s = Math.max(TBW / img.naturalWidth, TBH / img.naturalHeight); g.drawImage(img, (TBW - img.naturalWidth * s) / 2, (TBH - img.naturalHeight * s) / 2, img.naturalWidth * s, img.naturalHeight * s); return; }
+    pgrad(g, mixc(color, '#000000', .82), mixc(color, '#000000', .35)); pchrome(g); text(g, name, 706, 220, name.length > 13 ? 46 : 56);
+    box(g, 430, 268, 276, 18, '#ffffff66'); box(g, 500, 304, 206, 18, '#ffffff33'); pbtn(g, 430, 348, 276, 74, color, 'مشاهده', 28);
+    box(g, 60, 470, 648, 420, '#ffffff12', 26); box(g, 92, 502, 584, 300, color, 20); };
+});
 
 function buildCompare() {
+  compareDone = true;
   const old = q('.ba .before').getContext('2d');
   old.fillStyle = '#d9d9d9'; old.fillRect(0, 0, W, H); box(old, 0, 0, W, 90, '#3b5998', 0); text(old, 'به وب‌سایت ما خوش آمدید', 640, 62, 40, '#fff', 'center', 400);
   box(old, 40, 130, 280, 620, '#c4c4c4', 0); ['صفحه اصلی', 'محصولات', 'درباره ما', 'تماس با ما'].forEach((s, i) => text(old, s, 290, 190 + i * 60, 30, '#1414cc', 'right', 400));
   box(old, 360, 130, 880, 330, '#bbb', 0); text(old, 'عکس', 800, 310, 40, '#777', 'center', 400);
   for (let i = 0; i < 7; i++) box(old, 360 + (i % 3) * 25, 500 + i * 36, 880 - (i % 3) * 25, 14, '#999', 0);
-  views[9](q('.ba .after').getContext('2d'));
+  drawAfter();
 }
-themeHooks.push(() => views[9](q('.ba .after').getContext('2d')));
+const drawAfter = () => views[9](q('.ba .after').getContext('2d'));
+// بوم ۱۲۸۰×۸۰۰ مقایسه تنها وقتی دوباره کشیده می‌شود که بخشش نزدیک باشد
+let compareNear = false, themeDirty = false;
+new IntersectionObserver(([e]) => { compareNear = e.isIntersecting; if (compareNear && compareDone && themeDirty) { themeDirty = false; drawAfter(); } }, { rootMargin: '120% 0px' }).observe(q('.compare'));
+themeHooks.push(() => { if (!compareDone) return; if (compareNear) drawAfter(); else themeDirty = true; });
 const range = q('.ba input'); range.oninput = () => q('.ba').style.setProperty('--x', range.value + '%');
 
 function buildCarousel() {
   const list = [['کافه', views[4]], ['کلینیک', views[5]], ['فروشگاه مد', views[6]], ['رستوران', extra[0]], ['املاک', extra[1]], ['آموزشگاه', extra[2]]];
   const drum = q('.ring3d>div'), host = q('.ring3d');
-  list.forEach(([n, fn]) => { const f = document.createElement('figure'); f.innerHTML = `<img alt="طرح مفهومی ${n}" src="${shot(fn).toDataURL('image/jpeg', .72)}"><figcaption>${n} · طرح مفهومی</figcaption>`; drum.append(f); });
+  list.forEach(([n, fn]) => { const f = document.createElement('figure'); f.innerHTML = `<figcaption>${n} · طرح مفهومی</figcaption>`; drum.append(f); });
+  // one canvas encode per frame: six 608×380 jpegs would otherwise land as one long blocking chunk
+  (function paint(i = 0) {
+    if (i >= list.length) return;
+    const img = new Image(); img.alt = 'طرح مفهومی ' + list[i][0]; img.src = shot(list[i][1], 608, 380).toDataURL('image/jpeg', .78);
+    drum.children[i].prepend(img);
+    requestAnimationFrame(() => paint(i + 1));
+  })();
   let angle = 0, vel = 0, drag = null, seen = false;
   new IntersectionObserver(([e]) => seen = e.isIntersecting).observe(host);
   host.onpointerdown = e => { drag = e.clientX; host.setPointerCapture(e.pointerId); };
@@ -182,17 +271,32 @@ function buildCarousel() {
   })();
 }
 
-/* ---------- loader ---------- */
-const loader = q('.loader b'), bar = q('.loader i');
-let count = 0;
-const tick = setInterval(() => { count = Math.min(100, count + 4); loader.textContent = count.toLocaleString('fa-IR'); bar.style.setProperty('--n', count); if (count === 100) { clearInterval(tick); setTimeout(() => root.classList.add('loaded'), 200); } }, 35);
-
-const fontsReady = Promise.race([Promise.all([400, 900].map(w => document.fonts.load(F(40, w), 'مدار'))), new Promise(r => setTimeout(r, 1800))]).catch(() => {});
-let engine = null;
-fontsReady.then(() => {
-  buildCompare(); buildCarousel();
+/* ---------- boot ---------- */
+// شمارنده‌ی لودر در اسکریپت درون‌خطی <head> است تا نمایش صفحه به باندل ۱۴۸ کیلوبایتی وابسته نماند
+let engine = null, compareDone = false, scrollStop = 0;
+addEventListener('scroll', () => { scrollStop = Date.now(); }, { passive: true });
+// کار سنگین را به مکثِ اسکرول موکول می‌کند؛ انکد JPEG وسط کشیدنِ انگشت یعنی لخت
+function whenNear(el, run) {
+  if (!el) { run(); return; }
+  new IntersectionObserver(([e], obs) => {
+    if (!e.isIntersecting) return;
+    obs.disconnect();
+    (function wait() { Date.now() - scrollStop > 240 ? run() : setTimeout(wait, 120); })();
+  }, { rootMargin: '160% 0px' }).observe(el);
+}
+const fontsReady = Promise.race([Promise.all([400, 900].map(w => document.fonts.load(F(40, w), 'مدار'))), new Promise(r => setTimeout(r, 1200))]).catch(() => {});
+function boot3d() {
+  if (engine) return;
   try { engine = start(); } catch (e) { console.warn('3D disabled', e); }
-  measure();
+  queueMeasure();
+}
+fontsReady.then(() => {
+  whenNear(q('.compare'), buildCompare);
+  whenNear(q('.work'), buildCarousel);
+  queueMeasure();
+  // ساخت صحنه‌ی WebGL را به‌بعد از load می‌اندازیم تا فریم‌های پرده‌برداریِ لودر لخت نباشند
+  addEventListener('load', () => setTimeout(boot3d, 220), { once: true });
+  setTimeout(boot3d, 2400);
 });
 
 /* ---------- playground ---------- */
@@ -205,21 +309,21 @@ q('#bname').oninput = e => { bizName = e.target.value.trim(); engine?.redraw(); 
 
 function start() {
   const canvas = q('#space');
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(35, 1, .1, 120);
+  const renderer = new WebGLRenderer({ canvas, antialias: false, alpha: false, stencil: false, powerPreference: 'high-performance' });
+  renderer.toneMapping = ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
+  const scene = new Scene(), camera = new PerspectiveCamera(35, 1, .1, 120);
   camera.position.z = 12;
   const mobile = () => narrow.matches;
-  const V = (x, y, z) => new THREE.Vector3(x, y, z);
-  const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), .04).texture;
+  const V = (x, y, z) => new Vector3(x, y, z);
+  const pm = new PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), .04).texture;
 
-  scene.add(new THREE.HemisphereLight(0xb9a8ff, 0x0a0414, .35));
-  const sun = (col, i, x, y, z) => { const l = new THREE.DirectionalLight(col, i); l.position.set(x, y, z); scene.add(l); return l; };
+  scene.add(new HemisphereLight(0xb9a8ff, 0x0a0414, .35));
+  const sun = (col, i, x, y, z) => { const l = new DirectionalLight(col, i); l.position.set(x, y, z); scene.add(l); return l; };
   sun(0xffffff, .9, -2, 4, 6); const rimA = sun(ACC, 4.5, 5, 3, -4), rimB = sun(ACC, 1.8, -6, 1, -2);
 
   /* nebula backdrop */
-  const sky = { uT: { value: 0 }, uC: { value: new THREE.Color(ACC) }, uS: { value: 0 }, uA: { value: 1 } };
-  const skyPass = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+  const sky = { uT: { value: 0 }, uC: { value: new Color(ACC) }, uS: { value: 0 }, uA: { value: 1 } };
+  const skyPass = new Mesh(new PlaneGeometry(2, 2), new ShaderMaterial({
     uniforms: sky, depthWrite: false, depthTest: false,
     vertexShader: 'varying vec2 u; void main(){ u = uv; gl_Position = vec4(position.xy, 1., 1.); }',
     fragmentShader: `varying vec2 u; uniform float uT, uS, uA; uniform vec3 uC;
@@ -238,47 +342,62 @@ function start() {
       }`,
   }));
   // the costly nebula is drawn small, every other frame, then stretched
-  const skyRT = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: false }), skyScene = new THREE.Scene();
+  const skyRT = new WebGLRenderTarget(2, 2, { type: HalfFloatType, depthBuffer: false }), skyScene = new Scene();
   skyPass.frustumCulled = false; skyScene.add(skyPass);
-  const back = new THREE.Mesh(skyPass.geometry, new THREE.ShaderMaterial({ uniforms: { map: { value: skyRT.texture } }, depthWrite: false, depthTest: false, vertexShader: skyPass.material.vertexShader,
+  const back = new Mesh(skyPass.geometry, new ShaderMaterial({ uniforms: { map: { value: skyRT.texture } }, depthWrite: false, depthTest: false, vertexShader: skyPass.material.vertexShader,
     fragmentShader: 'varying vec2 u; uniform sampler2D map; void main(){ gl_FragColor = texture2D(map, u);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}' }));
   back.renderOrder = -10; back.frustumCulled = false; scene.add(back);
   /* laptop */
-  const laptop = new THREE.Group(), body = new THREE.Group(); laptop.add(body); scene.add(laptop);
-  const metal = new THREE.MeshStandardMaterial({ color: 0x55536a, metalness: .65, roughness: .34 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x0b0a10, metalness: .3, roughness: .55 });
-  const add = (parent, geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
+  const rig = new Group(); scene.add(rig);
+  const laptop = new Group(), body = new Group(); laptop.add(body); rig.add(laptop);
+  const metal = new MeshStandardMaterial({ color: 0x55536a, metalness: .65, roughness: .34 });
+  const dark = new MeshStandardMaterial({ color: 0x0b0a10, metalness: .3, roughness: .55 });
+  const add = (parent, geo, mat, x = 0, y = 0, z = 0) => { const m = new Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
   add(body, new RoundedBoxGeometry(4.2, .15, 2.8, 4, .07), metal);
-  add(body, new THREE.BoxGeometry(3.7, .01, 1.45), dark, 0, .078, -.38);
-  const key = new RoundedBoxGeometry(.22, .035, .19, 2, .015), keyMat = new THREE.MeshStandardMaterial({ color: 0x1b1926, roughness: .5, emissive: 0x2a0a55, emissiveIntensity: .5 });
-  const keys = new THREE.InstancedMesh(key, keyMat, 14 * 6), m4 = new THREE.Matrix4();
+  add(body, new BoxGeometry(3.7, .01, 1.45), dark, 0, .078, -.38);
+  const key = new RoundedBoxGeometry(.22, .035, .19, 2, .015), keyMat = new MeshStandardMaterial({ color: 0x1b1926, roughness: .5, emissive: 0x2a0a55, emissiveIntensity: .5 });
+  const keys = new InstancedMesh(key, keyMat, 14 * 6), m4 = new Matrix4();
   for (let r = 0; r < 6; r++) for (let c = 0; c < 14; c++) keys.setMatrixAt(r * 14 + c, m4.makeTranslation(-1.69 + c * .26, .09, -.98 + r * .23));
   body.add(keys);
-  add(body, new THREE.BoxGeometry(1.35, .008, .76), new THREE.MeshStandardMaterial({ color: 0x403e50, metalness: .5, roughness: .4 }), 0, .079, .85);
-  const lid = new THREE.Group(); lid.position.set(0, .09, -1.36); body.add(lid);
+  add(body, new BoxGeometry(1.35, .008, .76), new MeshStandardMaterial({ color: 0x403e50, metalness: .5, roughness: .4 }), 0, .079, .85);
+  const lid = new Group(); lid.position.set(0, .09, -1.36); body.add(lid);
   add(lid, new RoundedBoxGeometry(4.2, 2.75, .09, 4, .045), metal, 0, 1.375, 0);
-  add(lid, new THREE.PlaneGeometry(4.1, 2.65), new THREE.MeshBasicMaterial({ color: 0x030207 }), 0, 1.375, .047);
-  const display = make(), dg = display.getContext('2d'), next = make(), ng = next.getContext('2d');
-  const tex = new THREE.CanvasTexture(display); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
-  add(lid, new THREE.PlaneGeometry(3.98, 2.49), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), 0, 1.39, .049);
+  add(lid, new PlaneGeometry(4.1, 2.65), new MeshBasicMaterial({ color: 0x030207 }), 0, 1.375, .047);
+  // روی موبایل لپ‌تاپ گوشه‌ی صفحه است؛ بوم ۱۲۸۰×۸۰۰ آن‌جا فقط پیکسل سوختنِ GPU است
+  const SW = mobile() ? 832 : W, SH = mobile() ? 520 : H;
+  const display = make(SW, SH), dg = display.getContext('2d'), next = make(SW, SH), ng = next.getContext('2d');
+  dg.setTransform(SW / W, 0, 0, SH / H, 0, 0); ng.setTransform(SW / W, 0, 0, SH / H, 0, 0);
+  const tex = new CanvasTexture(display); tex.colorSpace = SRGBColorSpace; tex.anisotropy = 8;
+  add(lid, new PlaneGeometry(3.98, 2.49), new MeshBasicMaterial({ map: tex, toneMapped: false }), 0, 1.39, .049);
   body.position.set(0, -.8, .35);
 
+  /* تبلت: همان صفحه‌ی برند با چیدمان عمودی، فقط وقتی بیننده روی تبلت است در هیرو می‌نشیند */
+  const TSW = mobile() ? 640 : 896, TSH = Math.round(TSW * TBH / TBW);
+  const tdisplay = make(TSW, TSH), tdg = tdisplay.getContext('2d'), tnext = make(TSW, TSH), tng = tnext.getContext('2d');
+  tdg.setTransform(TSW / TBW, 0, 0, TSH / TBH, 0, 0); tng.setTransform(TSW / TBW, 0, 0, TSH / TBH, 0, 0);
+  const ttex = new CanvasTexture(tdisplay); ttex.colorSpace = SRGBColorSpace; ttex.anisotropy = 8;
+  const pad = new Group(); rig.add(pad);
+  add(pad, new RoundedBoxGeometry(2.62, 3.44, .11, 5, .055), metal);
+  add(pad, new PlaneGeometry(2.5, 3.3), new MeshBasicMaterial({ color: 0x030207 }), 0, 0, .057);
+  add(pad, new PlaneGeometry(2.42, 3.2), new MeshBasicMaterial({ map: ttex, toneMapped: false }), 0, 0, .059);
+  const heroPhone = new Group(); rig.add(heroPhone);
+
   /* soft glow texture */
-  const soft = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 0, 64, 64, 64); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.35, 'rgba(255,255,255,.35)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c); })();
-  const glow = (col, op, sx, sy, parent = scene) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: soft, color: col, opacity: op, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); s.scale.set(sx, sy, 1); parent.add(s); return s; };
+  const soft = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 0, 64, 64, 64); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.35, 'rgba(255,255,255,.35)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128); return new CanvasTexture(c); })();
+  const glow = (col, op, sx, sy, parent = scene) => { const s = new Sprite(new SpriteMaterial({ map: soft, color: col, opacity: op, transparent: true, depthWrite: false, blending: AdditiveBlending })); s.scale.set(sx, sy, 1); parent.add(s); return s; };
 
   /* glowing orbit ring */
-  const orbit = new THREE.Group(); laptop.add(orbit);
-  const curve = new THREE.EllipseCurve(0, 0, 3.25, 1.15);
-  const path3 = new THREE.CatmullRomCurve3(curve.getPoints(120).slice(0, -1).map(p => V(p.x, 0, p.y)), true);
-  [[.012, 0xf0dcff, 1], [.036, 0xa74dff, .45], [.1, 0x8417ff, .11]].forEach(([r, c, o]) => orbit.add(new THREE.Mesh(new THREE.TubeGeometry(path3, 128, r, 6, true), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, depthWrite: false, blending: THREE.AdditiveBlending }))));
+  const orbit = new Group(); laptop.add(orbit);
+  const curve = new EllipseCurve(0, 0, 3.25, 1.15);
+  const path3 = new CatmullRomCurve3(curve.getPoints(120).slice(0, -1).map(p => V(p.x, 0, p.y)), true);
+  [[.012, 0xf0dcff, 1], [.036, 0xa74dff, .45], [.1, 0x8417ff, .11]].forEach(([r, c, o]) => orbit.add(new Mesh(new TubeGeometry(path3, 128, r, 6, true), new MeshBasicMaterial({ color: c, transparent: true, opacity: o, depthWrite: false, blending: AdditiveBlending }))));
   const comets = [0, .5].map(() => glow(0xe6ccff, .9, .38, .38, orbit));
 
 
   /* planet */
-  const planet = new THREE.Group(); scene.add(planet);
-  const pu = { uC: { value: new THREE.Color(ACC) }, uT: sky.uT };
-  planet.add(new THREE.Mesh(new THREE.SphereGeometry(1, 64, 48), new THREE.ShaderMaterial({
+  const planet = new Group(); scene.add(planet);
+  const pu = { uC: { value: new Color(ACC) }, uT: sky.uT };
+  planet.add(new Mesh(new SphereGeometry(1, 64, 48), new ShaderMaterial({
     uniforms: pu, transparent: true,
     vertexShader: 'varying vec3 n, p; void main(){ n = normalize(normalMatrix*normal); p = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
     fragmentShader: `varying vec3 n, p; uniform vec3 uC; uniform float uT;
@@ -302,7 +421,7 @@ function start() {
   const noise = (x, y) => { const i = Math.floor(x), j = Math.floor(y), f = x - i, h = y - j, u = f * f * (3 - 2 * f), v = h * h * (3 - 2 * h); return (hash(i, j) * (1 - u) + hash(i + 1, j) * u) * (1 - v) + (hash(i, j + 1) * (1 - u) + hash(i + 1, j + 1) * u) * v; };
   const ridge = (x, y) => { let s = 0, a = .55, f = 1; for (let o = 0; o < 4; o++) { s += a * (1 - Math.abs(noise(x * f, y * f) * 2 - 1)) ** 2; a *= .42; f *= 2.05; } return s; };
   const bump = (x, c, w) => Math.exp(-(((x - c) / w) ** 2));
-  const terrain = new THREE.PlaneGeometry(30, 7, narrow.matches ? 160 : 240, narrow.matches ? 50 : 76); terrain.rotateX(-Math.PI / 2);
+  const terrain = new PlaneGeometry(30, 7, narrow.matches ? 160 : 240, narrow.matches ? 50 : 76); terrain.rotateX(-Math.PI / 2);
   const tp = terrain.attributes.position, colors = [];
   for (let i = 0; i < tp.count; i++) {
     const x = tp.getX(i), z = tp.getZ(i);
@@ -311,23 +430,23 @@ function start() {
     tp.setY(i, y);
     const k = Math.min(1, y / 3); colors.push(.006 + k * .022, .004 + k * .012, .016 + k * .06);
   }
-  terrain.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3)); terrain.computeVertexNormals();
-  const land = new THREE.Group(); scene.add(land);
-  land.add(new THREE.Mesh(terrain, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: .82, metalness: .1 })));
+  terrain.setAttribute('color', new Float32BufferAttribute(colors, 3)); terrain.computeVertexNormals();
+  const land = new Group(); scene.add(land);
+  land.add(new Mesh(terrain, new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: .82, metalness: .1 })));
   const mist = Array.from({ length: 16 }, (_, i) => { const s = glow(i % 3 ? 0x6b2bd9 : 0x9a6bff, .1 + hash(i, 2) * .1, 3 + hash(i, 3) * 4, .8 + hash(i, 4), land); s.position.set(-9 + i * 1.25, .3 + hash(i, 5) * 1.1, -2.5 + hash(i, 6) * 3); return s; });
 
 
   /* stars + warp streaks */
   const sp = new Float32Array(1800 * 3);
   for (let i = 0; i < 1800; i++) sp.set([(Math.random() - .5) * 46, (Math.random() - .5) * 80, -7 - Math.random() * 16], i * 3);
-  const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
-  const stars = new THREE.Points(sg, new THREE.PointsMaterial({ size: .065, map: soft, color: 0xd9ccff, transparent: true, depthWrite: false })); scene.add(stars);
+  const sg = new BufferGeometry(); sg.setAttribute('position', new BufferAttribute(sp, 3));
+  const stars = new Points(sg, new PointsMaterial({ size: .065, map: soft, color: 0xd9ccff, transparent: true, depthWrite: false })); scene.add(stars);
   const WN = 700, wp = new Float32Array(WN * 6), wd = Array.from({ length: WN }, () => { const a = Math.random() * 7, r = 1.2 + Math.random() * 11; return [Math.cos(a) * r, Math.sin(a) * r, Math.random() * 50]; });
-  const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.BufferAttribute(wp, 3));
-  const warp = new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: 0xcbb0ff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); warp.frustumCulled = false; scene.add(warp);
+  const wg = new BufferGeometry(); wg.setAttribute('position', new BufferAttribute(wp, 3));
+  const warp = new LineSegments(wg, new LineBasicMaterial({ color: 0xcbb0ff, transparent: true, depthWrite: false, blending: AdditiveBlending })); warp.frustumCulled = false; scene.add(warp);
 
   /* exploded website layers */
-  const sheet = fn => { const c = make(); fn(c.getContext('2d')); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
+  const sheet = fn => { const c = make(896, 560), g = c.getContext('2d'); g.scale(896 / W, 560 / H); fn(g); const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.anisotropy = 8; return t; };
   const frame = (g, col) => { g.strokeStyle = col; g.lineWidth = 8; g.strokeRect(4, 4, W - 8, H - 8); };
   const layerDraw = [
     g => { g.fillStyle = '#141022'; g.fillRect(0, 0, W, H); [['#ffd84d', 130, 130, -.06, 'مخاطب؟'], ['#ff8fc7', 530, 300, .05, 'هدف؟'], ['#8fe3ff', 880, 120, .08, 'تفاوت؟'], ['#c9ff7a', 250, 480, .04, 'پیام؟']].forEach(([c, x, y, r, s]) => { g.save(); g.translate(x, y); g.rotate(r); box(g, 0, 0, 270, 220, c, 8); text(g, s, 135, 130, 52, '#151515', 'center'); g.restore(); }); frame(g, '#ffd84d'); },
@@ -336,31 +455,55 @@ function start() {
     g => { g.fillStyle = '#05080d'; g.fillRect(0, 0, W, H); ['<header class="nav">', '  <a class="logo">مدار</a>', '</header>', '<section class="hero">', '  <h1>ایده‌هات در مدار</h1>', '  <button>شروع پروژه</button>', '</section>', '.hero { display: grid; gap: 2rem; }', "scene.add(planet, orbit);", 'renderer.render(scene, camera);'].forEach((s, i) => { g.font = '600 38px monospace'; g.direction = 'ltr'; g.textAlign = 'left'; g.fillStyle = ['#7ee787', '#d2a8ff', '#79c0ff'][i % 3]; g.fillText(s, 80, 100 + i * 68); }); frame(g, '#7ee787'); },
     g => { views[0](g); frame(g, '#ffffff'); },
   ];
-  const layers = new THREE.Group(); scene.add(layers);
-  const sheets = layerDraw.map(fn => { const m = new THREE.Mesh(new THREE.PlaneGeometry(4, 2.5), new THREE.MeshBasicMaterial({ map: sheet(fn), transparent: true, side: THREE.DoubleSide, depthWrite: false, color: 0xdddddd })); layers.add(m); return m; });
+  const layers = new Group(); scene.add(layers);
+  const sheets = layerDraw.map(fn => { const m = new Mesh(new PlaneGeometry(4, 2.5), new MeshBasicMaterial({ map: sheet(fn), transparent: true, side: DoubleSide, depthWrite: false, color: 0xdddddd })); layers.add(m); return m; });
 
   /* phone */
-  const phone = new THREE.Group(); scene.add(phone);
+  const phone = new Group(); scene.add(phone);
   add(phone, new RoundedBoxGeometry(1.5, 3.05, .14, 5, .07), metal);
-  const pc = make(600, 1240), pg = pc.getContext('2d'), pt = new THREE.CanvasTexture(pc); pt.colorSpace = THREE.SRGBColorSpace;
-  function drawPhone() { const l = pg.createLinearGradient(0, 0, 600, 1240); l.addColorStop(0, '#07040f'); l.addColorStop(1, mixc(ACC, '#000000', .45)); pg.fillStyle = l; pg.fillRect(0, 0, 600, 1240); box(pg, 200, 25, 200, 45, '#000', 22); text(pg, 'مدار', 540, 150, 52); pg.fillStyle = ACC; pg.beginPath(); pg.arc(300, 430, 190, 0, 7); pg.fill(); pg.strokeStyle = '#fff'; pg.lineWidth = 9; pg.beginPath(); pg.ellipse(300, 430, 250, 80, -.4, 0, 7); pg.stroke(); text(pg, 'مسیر رشد', 540, 760, 76); text(pg, 'دیجیتال شما', 540, 860, 76); box(pg, 60, 920, 480, 110, ACC, 55); text(pg, 'شروع پروژه', 300, 990, 40, '#fff', 'center'); box(pg, 60, 1070, 230, 120, '#ffffff18'); box(pg, 310, 1070, 230, 120, '#ffffff18'); pt.needsUpdate = true; }
+  const PW = mobile() ? 320 : 448, PH = Math.round(PW * 926 / 448);
+  const pc = make(PW, PH), pg = pc.getContext('2d'), pt = new CanvasTexture(pc); pt.colorSpace = SRGBColorSpace;
+  const pimg = {}, imgOf = src => pimg[src] || (pimg[src] = Object.assign(new Image(), { src, onload: () => { if (shown >= 10) drawPhone(shown); } }));
+  function drawPhone(view = 0) {
+    pg.setTransform(PW / 600, 0, 0, PH / 1240, 0, 0);
+    const p = products[+view - 10];
+    if (p) { // روی صفحه‌ی گوشی، هر محصول تصویر یا کارت خودش را می‌گیرد
+      const col = p.dataset.color, im = p.dataset.img ? imgOf(p.dataset.img) : null;
+      if (im?.complete && im.naturalWidth) { const s = Math.max(600 / im.naturalWidth, 1240 / im.naturalHeight); pg.clearRect(0, 0, 600, 1240); pg.drawImage(im, (600 - im.naturalWidth * s) / 2, (1240 - im.naturalHeight * s) / 2, im.naturalWidth * s, im.naturalHeight * s); pt.needsUpdate = true; return; }
+      const l = pg.createLinearGradient(0, 0, 0, 1240); l.addColorStop(0, mixc(col, '#000000', .82)); l.addColorStop(1, mixc(col, '#000000', .3)); pg.fillStyle = l; pg.fillRect(0, 0, 600, 1240);
+      box(pg, 60, 210, 480, 600, '#ffffff14', 40); box(pg, 92, 242, 416, 420, col, 24);
+      text(pg, p.dataset.name, 540, 900, 54); box(pg, 240, 940, 300, 18, '#ffffff66'); box(pg, 60, 1010, 480, 110, col, 55); text(pg, 'مشاهده محصول', 300, 1080, 38, '#fff', 'center');
+      pt.needsUpdate = true; return;
+    }
+    const l = pg.createLinearGradient(0, 0, 600, 1240); l.addColorStop(0, '#07040f'); l.addColorStop(1, mixc(ACC, '#000000', .45)); pg.fillStyle = l; pg.fillRect(0, 0, 600, 1240); box(pg, 200, 25, 200, 45, '#000', 22); text(pg, 'مدار', 540, 150, 52); pg.fillStyle = ACC; pg.beginPath(); pg.arc(300, 430, 190, 0, 7); pg.fill(); pg.strokeStyle = '#fff'; pg.lineWidth = 9; pg.beginPath(); pg.ellipse(300, 430, 250, 80, -.4, 0, 7); pg.stroke(); text(pg, 'مسیر رشد', 540, 760, 76); text(pg, 'دیجیتال شما', 540, 860, 76); box(pg, 60, 920, 480, 110, ACC, 55); text(pg, 'شروع پروژه', 300, 990, 40, '#fff', 'center'); box(pg, 60, 1070, 230, 120, '#ffffff18'); box(pg, 310, 1070, 230, 120, '#ffffff18'); pt.needsUpdate = true;
+  }
   drawPhone();
-  add(phone, new THREE.PlaneGeometry(1.38, 2.9), new THREE.MeshBasicMaterial({ map: pt, color: 0xdddddd }), 0, 0, .072);
+  add(phone, new PlaneGeometry(1.38, 2.9), new MeshBasicMaterial({ map: pt, color: 0xdddddd }), 0, 0, .072);
+  add(heroPhone, new RoundedBoxGeometry(1.5, 3.05, .14, 5, .07), metal);
+  add(heroPhone, new PlaneGeometry(1.38, 2.9), new MeshBasicMaterial({ map: pt, color: 0xdddddd }), 0, 0, .072);
+  const setForm = () => { laptop.visible = FORM === 'desk'; pad.visible = FORM === 'pad'; heroPhone.visible = FORM === 'phone'; };
+  setForm();
 
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .55, .5, .82);
+  const bloom = new UnrealBloomPass(new Vector2(256, 256), .55, .5, .82);
+  // بلور ذاتاً تار است؛ نصف رزولوشن هزینه‌اش را تقریباً نصف می‌کند و نتیجه یکی است
+  const bloomSize = bloom.setSize.bind(bloom);
+  bloom.setSize = (w, h) => bloomSize(Math.max(2, w >> 1), Math.max(2, h >> 1));
   composer.addPass(bloom); composer.addPass(new OutputPass());
 
-  let hw, hh, q$ = 1, lastW, lastH, frames = 0, slow = 0, count$ = 0;
+  let hw, hh, q$ = 1, lastW, lastH, frames = 0, slow = 0, count$ = 0, shown = -1;
   function resize(force) {
-    const w = innerWidth, h = canvas.clientHeight || innerHeight;
+    // کیبوردِ موبایل ارتفاع صفحه را عوض می‌کند؛ وسط تایپ صحنه را از نو نچین
+    if (document.activeElement?.matches?.('input,textarea,select')) return;
+    const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight;
+    const f = formOf(); if (f !== FORM) { FORM = f; setForm(); shown = -1; } // چرخش تبلت یا تغییر اندازهٔ پنجره: دستگاه عوض می‌شود
     if (force !== true && w === lastW && h === lastH) return; lastW = w; lastH = h;
-    const r = Math.min(devicePixelRatio, mobile() ? 1.25 : 1.35) * q$;
+    const r = Math.min(devicePixelRatio, FORM === 'phone' ? 1.25 : FORM === 'pad' ? 1.6 : 1.35) * q$;
     renderer.setPixelRatio(r); renderer.setSize(w, h, false); composer.setPixelRatio(r); composer.setSize(w, h);
     skyRT.setSize(Math.ceil(w / 3), Math.ceil(h / 3));
-    camera.aspect = w / h; camera.updateProjectionMatrix(); sky.uA.value = w / h; bloom.enabled = !mobile() && q$ > .7;
-    hh = Math.tan(THREE.MathUtils.degToRad(17.5)) * 12; hw = hh * camera.aspect;
+    camera.aspect = w / h; camera.updateProjectionMatrix(); sky.uA.value = w / h; bloom.enabled = FORM !== 'phone' && q$ > .7;
+    hh = Math.tan(MathUtils.degToRad(17.5)) * 12; hw = hh * camera.aspect;
   }
   addEventListener('resize', resize); resize();
   const mouse = { x: 0, y: 0 }, m2 = { x: 0, y: 0 };
@@ -369,7 +512,10 @@ function start() {
   /* ---- choreography: the pose of everything, per section and inner progress ---- */
   // x,y in half-screens; lid 0 closed, 1 open; o ring; ph phone; ly layers; wp warp; px,py,ps planet; ld mountains
   function pose(i, p) {
-    const k = sections[i].dataset.k, M = mobile(), base = Math.min(1.02, hw / 6.6), ms = hw / 3.6;
+    const k = sections[i].dataset.k, M = mobile(), base = Math.min(1.02, hw / 6.6);
+    // دستگاه عمودی با ارتفاع صفحه اندازه می‌شود، لپ‌تاپ با عرض آن
+    const ms = FORM === 'desk' ? hw / 3.6 : hh / (FORM === 'pad' ? 3.9 : 3.05);
+    const SCW = FORM === 'desk' ? 3.98 : FORM === 'pad' ? 2.42 : 1.38, SCH = FORM === 'desk' ? 2.49 : FORM === 'pad' ? 3.2 : 2.9;
     const P = { x: 0, y: 0, s: base, rx: .2, ry: 0, rz: 0, lid: 1, o: 1, ph: 0, phx: .3, ly: 0, spread: 0, focus: 0, wp: 0, px: .6, py: .25, ps: 3.6, ld: 0, view: 0 };
     const side = (x, ry, y = 0, s = 1) => { P.x = M ? 0 : x; P.y = M ? .42 : y; P.s = M ? ms * .8 * s : base * s; P.ry = ry; P.px = M ? 0 : x * 1.4; P.py = M ? .45 : .2; };
     if (M) P.ps = hw * .95;
@@ -381,8 +527,8 @@ function start() {
       }
       case 'manifesto': P.x = 0; P.y = M ? .68 : -.66; P.s = (M ? ms * .55 : base * .55); P.rx = lerp(.9, .4, p); P.ry = lerp(-2.4, 2.4, p) * .6; P.lid = .25 + p * .75; P.px = 0; P.py = .1; P.ps = M ? hw : 4.4; break;
       case 'dive': {
-        const a = seg(p, 0, .72), fill = Math.max(2 * hw / 3.98, 2 * hh / 2.49) * (M ? .42 : 1.03), s0 = M ? ms * .8 : base * .9, s = lerp(s0, fill, a * a);
-        P.s = s; P.x = 0; P.y = lerp(M ? .1 : -.12, -(s * .68) / hh, a); P.z = lerp(0, s * .96, a); P.rx = .2 * (1 - a); P.ry = 0; P.lid = lerp(1, .9, 1 - a) ; P.flat = a; P.o = 1 - seg(p, 0, .3); P.px = 0; P.py = .1; P.ps = M ? hw : 4.6; P.view = 1; break;
+        const a = seg(p, 0, .72), fill = Math.max(2 * hw / SCW, 2 * hh / SCH) * (M ? .42 : 1.03), s0 = M ? ms * .8 : base * .9, s = lerp(s0, fill, a * a);
+        P.s = s; P.x = 0; P.y = lerp(M ? .1 : -.12, FORM === 'desk' ? -(s * .68) / hh : 0, a); P.z = lerp(0, s * .96, a); P.rx = .2 * (1 - a); P.ry = 0; P.lid = lerp(1, .9, 1 - a) ; P.flat = a; P.o = 1 - seg(p, 0, .3); P.px = 0; P.py = .1; P.ps = M ? hw : 4.6; P.view = 1; break;
       }
       case 'anatomy': side(0, 0); P.y = -1.9; P.s = .01; P.o = 0; P.ly = 1; P.spread = seg(p, 0, .18); P.focus = clamp(p * 5 - .5, 0, 4); P.px = -.8; P.py = .7; P.ps = 1.6; break;
       case 'services': side(lerp(-.7, .7, p), lerp(.5, -.5, p), M ? .5 : .02, .5); P.y = M ? .62 : .5; P.x = M ? 0 : lerp(-.62, -.3, p); P.rx = .3; P.ry = p * Math.PI * 2; P.view = [1, 2, 3, 8][Math.min(3, Math.floor(p * 4))]; P.px = .7; P.py = -.7; P.ps = 2.5; break;
@@ -395,16 +541,20 @@ function start() {
       case 'faq': side(-.9, .9, -.55, .6); P.y = -1.6; P.px = .95; P.py = .1; P.ps = 3; break;
       case 'contact': side(.47, -.42, -.02, .96); P.x = M ? 0 : .47; P.ld = 1; P.view = 8; break;
     }
+    // بدنه‌ی عمودی بلندتر از لپ‌تاپ است؛ در بخش‌هایی که دستگاه نمایش داده می‌شود بالاتر می‌نشیند
+    if (M && FORM !== 'desk' && 'hero product services play devices contact manifesto'.split(' ').includes(k)) P.y -= .5;
     return P;
   }
 
-  const sm = {}, tint = new THREE.Color(); // smoothed pose
-  let shown = -1, wipe = 1, t = 0, last = performance.now(), born = 0;
+  const sm = {}, tint = new Color(); // smoothed pose
+  let wipe = 1, t = 0, last = performance.now(), born = 0;
   function screen(view, dt) {
-    if (view !== shown) { const first = shown < 0; shown = view; views[view](ng); wipe = first ? 1 : 0; if (first) { dg.drawImage(next, 0, 0); tex.needsUpdate = true; } }
-    if (wipe < 1) { wipe = Math.min(1, wipe + dt * 2); dg.save(); dg.beginPath(); dg.arc(W / 2, H / 2, wipe * 800, 0, 7); dg.clip(); dg.drawImage(next, 0, 0); dg.restore(); tex.needsUpdate = true; }
+    if (FORM === 'phone') { if (view !== shown) { shown = view; drawPhone(view); } return; } // گوشی صفحه‌ی بومی خودش را دارد
+    const pad$ = FORM === 'pad', dst = pad$ ? tdg : dg, sctx = pad$ ? tng : ng, sbuf = pad$ ? tnext : next, cw = pad$ ? TBW : W, ch = pad$ ? TBH : H, tx = pad$ ? ttex : tex;
+    if (view !== shown) { const first = shown < 0; shown = view; (pad$ ? pviews[view] || pviews[0] : views[view])(sctx); wipe = first ? 1 : 0; if (first) { dst.drawImage(sbuf, 0, 0, cw, ch); tx.needsUpdate = true; } }
+    if (wipe < 1) { wipe = Math.min(1, wipe + dt * 2); dst.save(); dst.beginPath(); dst.arc(cw / 2, ch / 2, wipe * (pad$ ? TBH * .8 : 800), 0, 7); dst.clip(); dst.drawImage(sbuf, 0, 0, cw, ch); dst.restore(); tx.needsUpdate = true; }
   }
-  renderer.setAnimationLoop(now => {
+  const loop = now => {
     const dt = Math.min(.05, Math.max(0, (now - last) / 1000)); last = now;
     if (root.classList.contains('loaded')) born += dt; if (!calm) t += dt;
     m2.x += (mouse.x - m2.x) * .05; m2.y += (mouse.y - m2.y) * .05;
@@ -417,19 +567,19 @@ function start() {
       T.z = lerp(A.z ?? 0, B.z ?? 0, e); T.flat = lerp(A.flat ?? 0, B.flat ?? 0, e); T.view = e < .5 ? A.view : B.view;
     }
     const k = 1 - Math.exp(-dt * 7);
-    for (const n of ['x', 'y', 'z', 's', 'rx', 'ry', 'rz', 'lid', 'o', 'ph', 'phx', 'ly', 'spread', 'focus', 'wp', 'px', 'py', 'ps', 'ld', 'flat']) sm[n] = sm[n] === undefined ? (T[n] ?? 0) : lerp(sm[n], T[n] ?? 0, k);
+    for (const n of POSE_KEYS) sm[n] = sm[n] === undefined ? (T[n] ?? 0) : lerp(sm[n], T[n] ?? 0, k);
     screen(T.view, dt);
     const intro = calm ? 1 : 1 - (1 - clamp(born / 2.4)) ** 3, free = 1 - sm.flat;
 
-    laptop.position.set(sm.x * hw, sm.y * hh + Math.sin(t * 1.1) * .08 * free - (1 - intro) * 4, sm.z + arc * .8 * free);
-    laptop.scale.setScalar(Math.max(.001, sm.s));
+    rig.position.set(sm.x * hw, sm.y * hh + Math.sin(t * 1.1) * .08 * free - (1 - intro) * 4, sm.z + arc * .8 * free);
+    rig.scale.setScalar(Math.max(.001, sm.s));
     const spin = sections[at.i].dataset.k === 'product' && sections[at.i + 1]?.dataset.k === 'product' ? ease(at.t) * Math.PI * 2 : 0;
-    laptop.rotation.set(sm.rx + m2.y * .18 * free, spin + sm.ry + (m2.x * .3 + Math.sin(t * .5) * .06) * free + (1 - intro) * 2.8, sm.rz);
+    rig.rotation.set(sm.rx + m2.y * .18 * free, spin + sm.ry + (m2.x * .3 + Math.sin(t * .5) * .06) * free + (1 - intro) * 2.8, sm.rz);
     const open = sm.lid * seg(born, .7, 2.2);
     lid.rotation.x = lerp(1.57, -.2 * free, open);
     body.visible = sm.y > -1.8;
     orbit.visible = sm.o > .02; orbit.children.forEach((c, n) => { if (c.isMesh) c.material.opacity = [1, .45, .11][n] * sm.o; else c.material.opacity = sm.o; });
-    orbit.rotation.set(.3 + Math.sin(t * .4) * .08, -laptop.rotation.y * .85 + Math.sin(t * .3) * .12, .13 + arc * .4);
+    orbit.rotation.set(.3 + Math.sin(t * .4) * .08, -rig.rotation.y * .85 + Math.sin(t * .3) * .12, .13 + arc * .4);
     orbit.position.y = -.55;
     comets.forEach((c, n) => c.position.copy(path3.getPointAt((t * .09 + n * .5 + scrollY * .00025) % 1)));
 
@@ -445,7 +595,7 @@ function start() {
         m.material.opacity = sm.ly * (n > sm.focus + .5 ? .2 : .42 + .58 * on); m.renderOrder = n;
       });
     }
-    phone.visible = sm.ph > .02;
+    phone.visible = sm.ph > .02 && FORM !== 'phone'; // روی گوشی خودِ دستگاه هیرو موبایل است، دوتایی نشود
     phone.position.set(sm.phx * hw, (M ? .36 : -.12) * hh + Math.sin(t * 1.3 + 2) * .1 - (1 - sm.ph) * hh * 2.2, 1.4);
     phone.scale.setScalar(M ? hw / 4.4 : Math.min(1.1, hw / 6));
     phone.rotation.set(m2.y * .2, -.35 + m2.x * .4 + (1 - sm.ph) * 3, .08);
@@ -463,14 +613,20 @@ function start() {
     warp.visible = sm.wp > .02;
     if (warp.visible) {
       const len = .2 + sm.wp * 3.2;
-      wd.forEach(([x, y, z0], n) => { const z = ((z0 + t * 26 + scrollY * .02) % 50) - 42; wp.set([x, y, z, x, y, z - len], n * 6); });
+      for (let n = 0; n < WN; n++) {
+        const [x, y, z0] = wd[n], z = ((z0 + t * 26 + scrollY * .02) % 50) - 42, o = n * 6;
+        wp[o] = x; wp[o + 1] = y; wp[o + 2] = z; wp[o + 3] = x; wp[o + 4] = y; wp[o + 5] = z - len;
+      }
       wg.attributes.position.needsUpdate = true; warp.material.opacity = sm.wp * .8;
     }
     tint.set(ACC); sky.uC.value.lerp(tint, k * .6); pu.uC.value.copy(sky.uC.value);
     sky.uT.value = t; sky.uS.value = scrollY / innerHeight;
     if (!(frames++ & 1)) { renderer.setRenderTarget(skyRT); renderer.render(skyScene, camera); renderer.setRenderTarget(null); }
     if (bloom.enabled) composer.render(); else renderer.render(scene, camera);
-  });
+  };
+  renderer.setAnimationLoop(loop);
+  // تبِ پشت‌زمینه هیچ فریمی نمی‌سازد؛ GPU و باتری آزاد می‌مانند
+  document.addEventListener('visibilitychange', () => renderer.setAnimationLoop(document.hidden ? null : loop), { passive: true });
 
   return {
     redraw() { shown = -1; },
@@ -478,7 +634,7 @@ function start() {
       [rimA, rimB].forEach(l => l.color.set(ACC)); halo.material.color.set(ACC);
       orbit.children.forEach((c, n) => c.isMesh && c.material.color.set(n === 0 ? mixc(ACC, '#ffffff', .85) : ACC));
       keyMat.emissive.set(mixc(ACC, '#000000', .7)); mist.forEach(s => s.material.color.set(ACC));
-      drawPhone(); if (shown >= 0) shown = -2; // wipe the screen into the new colour
+      drawPhone(shown < 0 ? 0 : shown); if (shown >= 0) shown = -2; // wipe the screen into the new colour
     },
   };
 }
