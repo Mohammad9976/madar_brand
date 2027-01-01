@@ -1,4 +1,4 @@
-import { ACESFilmicToneMapping, AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CatmullRomCurve3, Color, DirectionalLight, DoubleSide, EllipseCurve, Float32BufferAttribute, Group, HalfFloatType, HemisphereLight, InstancedMesh, LineBasicMaterial, LineSegments, MathUtils, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PMREMGenerator, PerspectiveCamera, PlaneGeometry, Points, PointsMaterial, SRGBColorSpace, Scene, ShaderMaterial, SphereGeometry, Sprite, SpriteMaterial, TubeGeometry, Vector2, Vector3, WebGLRenderTarget, WebGLRenderer } from 'three';
+import { ACESFilmicToneMapping, AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CatmullRomCurve3, Color, DirectionalLight, DoubleSide, EllipseCurve, ExtrudeGeometry, Float32BufferAttribute, Group, HalfFloatType, HemisphereLight, InstancedMesh, LineBasicMaterial, LineSegments, MathUtils, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PMREMGenerator, PerspectiveCamera, PlaneGeometry, Points, PointsMaterial, SRGBColorSpace, Scene, ShaderMaterial, Shape, ShapeGeometry, SphereGeometry, Sprite, SpriteMaterial, TubeGeometry, Vector2, Vector3, WebGLRenderTarget, WebGLRenderer } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -353,6 +353,13 @@ function start() {
   const metal = new MeshStandardMaterial({ color: 0x55536a, metalness: .65, roughness: .34 });
   const dark = new MeshStandardMaterial({ color: 0x0b0a10, metalness: .3, roughness: .55 });
   const add = (parent, geo, mat, x = 0, y = 0, z = 0) => { const m = new Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
+  // گوشه‌ی آیفون از ضخامت بدنه بلندتر است؛ RoundedBoxGeometry آن را مربعی می‌کند، پس بدنه از یک مسیر گرد بیرون کشیده می‌شود
+  const roundShape = (w, h, r) => { const s = new Shape(), x = -w / 2, y = -h / 2;
+    s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r);
+    s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r);
+    s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y); return s; };
+  const slab = (w, h, r, d) => { const g = new ExtrudeGeometry(roundShape(w, h, r), { depth: d, bevelEnabled: true, bevelThickness: .012, bevelSize: .012, bevelSegments: 2, curveSegments: 8 }); g.translate(0, 0, -d / 2); return g; };
   add(body, new RoundedBoxGeometry(4.2, .15, 2.8, 4, .07), metal);
   add(body, new BoxGeometry(3.7, .01, 1.45), dark, 0, .078, -.38);
   const key = new RoundedBoxGeometry(.22, .035, .19, 2, .015), keyMat = new MeshStandardMaterial({ color: 0x1b1926, roughness: .5, emissive: 0x2a0a55, emissiveIntensity: .5 });
@@ -380,7 +387,6 @@ function start() {
   add(pad, new RoundedBoxGeometry(2.62, 3.44, .11, 5, .055), metal);
   add(pad, new PlaneGeometry(2.5, 3.3), new MeshBasicMaterial({ color: 0x030207 }), 0, 0, .057);
   add(pad, new PlaneGeometry(2.42, 3.2), new MeshBasicMaterial({ map: ttex, toneMapped: false }), 0, 0, .059);
-  const heroPhone = new Group(); rig.add(heroPhone);
 
   /* soft glow texture */
   const soft = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 0, 64, 64, 64); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.35, 'rgba(255,255,255,.35)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128); return new CanvasTexture(c); })();
@@ -458,29 +464,43 @@ function start() {
   const layers = new Group(); scene.add(layers);
   const sheets = layerDraw.map(fn => { const m = new Mesh(new PlaneGeometry(4, 2.5), new MeshBasicMaterial({ map: sheet(fn), transparent: true, side: DoubleSide, depthWrite: false, color: 0xdddddd })); layers.add(m); return m; });
 
-  /* phone */
-  const phone = new Group(); scene.add(phone);
-  add(phone, new RoundedBoxGeometry(1.5, 3.05, .14, 5, .07), metal);
-  const PW = mobile() ? 320 : 448, PH = Math.round(PW * 926 / 448);
+  /* گوشی: آیفونِ بیننده — بدنه‌ی گوشه‌گرد، شیشه‌ی مشکی، جزیره‌ی داینامیک و دکمه‌های کناری */
+  const PW = mobile() ? 320 : 448, PH = Math.round(PW * 1240 / 600);
   const pc = make(PW, PH), pg = pc.getContext('2d'), pt = new CanvasTexture(pc); pt.colorSpace = SRGBColorSpace;
   const pimg = {}, imgOf = src => pimg[src] || (pimg[src] = Object.assign(new Image(), { src, onload: () => { if (shown >= 10) drawPhone(shown); } }));
+  const rrect = (g, x, y, w, h, r) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
   function drawPhone(view = 0) {
+    pg.setTransform(1, 0, 0, 1, 0, 0); pg.fillStyle = '#000'; pg.fillRect(0, 0, PW, PH);
     pg.setTransform(PW / 600, 0, 0, PH / 1240, 0, 0);
+    pg.save(); rrect(pg, 0, 0, 600, 1240, 78); pg.clip();
     const p = products[+view - 10];
     if (p) { // روی صفحه‌ی گوشی، هر محصول تصویر یا کارت خودش را می‌گیرد
       const col = p.dataset.color, im = p.dataset.img ? imgOf(p.dataset.img) : null;
-      if (im?.complete && im.naturalWidth) { const s = Math.max(600 / im.naturalWidth, 1240 / im.naturalHeight); pg.clearRect(0, 0, 600, 1240); pg.drawImage(im, (600 - im.naturalWidth * s) / 2, (1240 - im.naturalHeight * s) / 2, im.naturalWidth * s, im.naturalHeight * s); pt.needsUpdate = true; return; }
-      const l = pg.createLinearGradient(0, 0, 0, 1240); l.addColorStop(0, mixc(col, '#000000', .82)); l.addColorStop(1, mixc(col, '#000000', .3)); pg.fillStyle = l; pg.fillRect(0, 0, 600, 1240);
-      box(pg, 60, 210, 480, 600, '#ffffff14', 40); box(pg, 92, 242, 416, 420, col, 24);
-      text(pg, p.dataset.name, 540, 900, 54); box(pg, 240, 940, 300, 18, '#ffffff66'); box(pg, 60, 1010, 480, 110, col, 55); text(pg, 'مشاهده محصول', 300, 1080, 38, '#fff', 'center');
-      pt.needsUpdate = true; return;
+      if (im?.complete && im.naturalWidth) { const s = Math.max(600 / im.naturalWidth, 1240 / im.naturalHeight); pg.drawImage(im, (600 - im.naturalWidth * s) / 2, (1240 - im.naturalHeight * s) / 2, im.naturalWidth * s, im.naturalHeight * s); }
+      else {
+        const l = pg.createLinearGradient(0, 0, 0, 1240); l.addColorStop(0, mixc(col, '#000000', .7)); l.addColorStop(1, mixc(col, '#000000', .22)); pg.fillStyle = l; pg.fillRect(0, 0, 600, 1240);
+        box(pg, 60, 210, 480, 600, '#ffffff1c', 40); box(pg, 92, 242, 416, 420, col, 24);
+        text(pg, p.dataset.name, 540, 900, 54); box(pg, 240, 940, 300, 18, '#ffffff88'); box(pg, 60, 1010, 480, 110, col, 55); text(pg, 'مشاهده محصول', 300, 1080, 38, '#fff', 'center');
+      }
+    } else {
+      const l = pg.createLinearGradient(0, 0, 600, 1240); l.addColorStop(0, '#07040f'); l.addColorStop(1, mixc(ACC, '#000000', .45)); pg.fillStyle = l; pg.fillRect(0, 0, 600, 1240);
+      text(pg, 'مدار', 540, 170, 52); pg.fillStyle = ACC; pg.beginPath(); pg.arc(300, 450, 190, 0, 7); pg.fill();
+      pg.strokeStyle = '#fff'; pg.lineWidth = 9; pg.beginPath(); pg.ellipse(300, 450, 250, 80, -.4, 0, 7); pg.stroke();
+      text(pg, 'مسیر رشد', 540, 780, 76); text(pg, 'دیجیتال شما', 540, 880, 76); box(pg, 60, 940, 480, 110, ACC, 55); text(pg, 'شروع پروژه', 300, 1010, 40, '#fff', 'center');
+      box(pg, 60, 1090, 230, 110, '#ffffff18'); box(pg, 310, 1090, 230, 110, '#ffffff18');
     }
-    const l = pg.createLinearGradient(0, 0, 600, 1240); l.addColorStop(0, '#07040f'); l.addColorStop(1, mixc(ACC, '#000000', .45)); pg.fillStyle = l; pg.fillRect(0, 0, 600, 1240); box(pg, 200, 25, 200, 45, '#000', 22); text(pg, 'مدار', 540, 150, 52); pg.fillStyle = ACC; pg.beginPath(); pg.arc(300, 430, 190, 0, 7); pg.fill(); pg.strokeStyle = '#fff'; pg.lineWidth = 9; pg.beginPath(); pg.ellipse(300, 430, 250, 80, -.4, 0, 7); pg.stroke(); text(pg, 'مسیر رشد', 540, 760, 76); text(pg, 'دیجیتال شما', 540, 860, 76); box(pg, 60, 920, 480, 110, ACC, 55); text(pg, 'شروع پروژه', 300, 990, 40, '#fff', 'center'); box(pg, 60, 1070, 230, 120, '#ffffff18'); box(pg, 310, 1070, 230, 120, '#ffffff18'); pt.needsUpdate = true;
+    box(pg, 205, 26, 190, 46, '#000', 23); box(pg, 350, 41, 26, 16, '#1b1b24', 8); // جزیره‌ی داینامیک
+    pg.restore(); pt.needsUpdate = true;
   }
   drawPhone();
-  add(phone, new PlaneGeometry(1.38, 2.9), new MeshBasicMaterial({ map: pt, color: 0xdddddd }), 0, 0, .072);
-  add(heroPhone, new RoundedBoxGeometry(1.5, 3.05, .14, 5, .07), metal);
-  add(heroPhone, new PlaneGeometry(1.38, 2.9), new MeshBasicMaterial({ map: pt, color: 0xdddddd }), 0, 0, .072);
+  const phoneBody = parent => {
+    add(parent, slab(1.5, 3, .3, .15), metal);
+    add(parent, new ShapeGeometry(roundShape(1.45, 2.95, .26)), dark, 0, 0, .089);
+    add(parent, new PlaneGeometry(1.36, 2.81), new MeshBasicMaterial({ map: pt, toneMapped: false }), 0, 0, .091);
+    [[-.762, .84, .17], [-.762, .52, .3], [-.762, .12, .3], [.762, .5, .44]].forEach(([x, y, h]) => add(parent, new BoxGeometry(.026, h, .05), metal, x, y, 0));
+  };
+  const phone = new Group(); scene.add(phone); phoneBody(phone);
+  const heroPhone = new Group(); rig.add(heroPhone); phoneBody(heroPhone);
   const setForm = () => { laptop.visible = FORM === 'desk'; pad.visible = FORM === 'pad'; heroPhone.visible = FORM === 'phone'; };
   setForm();
 
@@ -514,8 +534,8 @@ function start() {
   function pose(i, p) {
     const k = sections[i].dataset.k, M = mobile(), base = Math.min(1.02, hw / 6.6);
     // دستگاه عمودی با ارتفاع صفحه اندازه می‌شود، لپ‌تاپ با عرض آن
-    const ms = FORM === 'desk' ? hw / 3.6 : hh / (FORM === 'pad' ? 3.9 : 3.05);
-    const SCW = FORM === 'desk' ? 3.98 : FORM === 'pad' ? 2.42 : 1.38, SCH = FORM === 'desk' ? 2.49 : FORM === 'pad' ? 3.2 : 2.9;
+    const ms = FORM === 'desk' ? hw / 3.6 : hh / (FORM === 'pad' ? 3.9 : 3);
+    const SCW = FORM === 'desk' ? 3.98 : FORM === 'pad' ? 2.42 : 1.36, SCH = FORM === 'desk' ? 2.49 : FORM === 'pad' ? 3.2 : 2.81;
     const P = { x: 0, y: 0, s: base, rx: .2, ry: 0, rz: 0, lid: 1, o: 1, ph: 0, phx: .3, ly: 0, spread: 0, focus: 0, wp: 0, px: .6, py: .25, ps: 3.6, ld: 0, view: 0 };
     const side = (x, ry, y = 0, s = 1) => { P.x = M ? 0 : x; P.y = M ? .42 : y; P.s = M ? ms * .8 * s : base * s; P.ry = ry; P.px = M ? 0 : x * 1.4; P.py = M ? .45 : .2; };
     if (M) P.ps = hw * .95;
@@ -542,7 +562,10 @@ function start() {
       case 'contact': side(.47, -.42, -.02, .96); P.x = M ? 0 : .47; P.ld = 1; P.view = 8; break;
     }
     // بدنه‌ی عمودی بلندتر از لپ‌تاپ است؛ در بخش‌هایی که دستگاه نمایش داده می‌شود بالاتر می‌نشیند
-    if (M && FORM !== 'desk' && 'hero product services play devices contact manifesto'.split(' ').includes(k)) P.y -= .5;
+    const SHOW = 'hero product services play devices contact manifesto';
+    if (M && FORM !== 'desk' && SHOW.includes(k)) P.y -= FORM === 'phone' ? .34 : .5;
+    // آیفون باریک‌تر از آن است که با مقیاس تبلت پر شود؛ کمی بزرگ‌تر و بالاتر می‌نشیند
+    if (FORM === 'phone' && SHOW.includes(k)) { P.s *= 1.12; P.y += .06; }
     return P;
   }
 
